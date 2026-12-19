@@ -1,0 +1,360 @@
+export const DEFAULT_STATE = {
+  enabled: true,
+  rules: [],
+  cleanedCount: 0,
+  ruleCounts: {},
+  pausedUntil: 0,
+  logEnabled: false
+};
+
+export const PRESETS = [
+  'youtube.com',
+  'x.com',
+  'instagram.com',
+  'tiktok.com',
+  'reddit.com',
+  'eksisozluk.com'
+];
+
+export const PRESET_CATEGORIES = [
+  {
+    id: 'social',
+    label: 'Sosyal',
+    items: [
+      'x.com',
+      'instagram.com',
+      'tiktok.com',
+      'facebook.com',
+      'threads.net',
+      'linkedin.com',
+      'pinterest.com',
+      'bsky.app',
+      'snapchat.com'
+    ]
+  },
+  {
+    id: 'video',
+    label: 'Video & Müzik',
+    items: [
+      'youtube.com',
+      'twitch.tv',
+      'kick.com',
+      'netflix.com',
+      'spotify.com',
+      'vimeo.com'
+    ]
+  },
+  {
+    id: 'community',
+    label: 'Forum & Sözlük',
+    items: [
+      'reddit.com',
+      'eksisozluk.com',
+      'discord.com',
+      'quora.com',
+      'medium.com'
+    ]
+  },
+  {
+    id: 'messaging',
+    label: 'Mesaj & Mail',
+    items: [
+      'web.whatsapp.com',
+      'web.telegram.org',
+      'mail.google.com'
+    ]
+  },
+  {
+    id: 'ai',
+    label: 'Yapay Zeka',
+    items: [
+      'chatgpt.com',
+      'gemini.google.com',
+      'claude.ai',
+      'perplexity.ai'
+    ]
+  },
+  {
+    id: 'shopping',
+    label: 'Alışveriş',
+    items: [
+      'trendyol.com',
+      'hepsiburada.com',
+      'sahibinden.com',
+      'amazon.com.tr'
+    ]
+  }
+];
+
+export const ALIAS_GROUPS = {
+  'x.com': ['x.com', 'twitter.com', 't.co'],
+  'youtube.com': ['youtube.com', 'youtu.be'],
+  'instagram.com': ['instagram.com', 'instagr.am'],
+  'facebook.com': ['facebook.com', 'fb.com', 'messenger.com'],
+  'reddit.com': ['reddit.com', 'redd.it'],
+  'linkedin.com': ['linkedin.com', 'lnkd.in'],
+  'pinterest.com': ['pinterest.com', 'pin.it'],
+  'discord.com': ['discord.com', 'discordapp.com', 'discord.gg'],
+  'tiktok.com': ['tiktok.com', 'vm.tiktok.com'],
+  'chatgpt.com': ['chatgpt.com', 'chat.openai.com'],
+  'web.telegram.org': ['web.telegram.org', 't.me'],
+  'amazon.com.tr': ['amazon.com.tr', 'amazon.com']
+};
+
+export const SESSION_LOG_KEY = 'deletedLog';
+export const MAX_LOG_ENTRIES = 150;
+
+const BLOCKED_PROTOCOLS = new Set([
+  'chrome:',
+  'brave:',
+  'edge:',
+  'about:',
+  'chrome-extension:',
+  'moz-extension:',
+  'file:',
+  'data:',
+  'javascript:'
+]);
+
+function stripLeadingWww(hostname) {
+  return hostname.toLowerCase().replace(/^www\./, '');
+}
+
+function normalizePath(pathname) {
+  if (!pathname || pathname === '/') return '';
+  return pathname.toLowerCase().replace(/\/+$/, '');
+}
+
+/**
+ * Sorgu parametrelerini anahtar adına göre sıralayıp normalize eder.
+ * Parametre anahtarları küçük harfe çevrilir; değerler büyük/küçük harf duyarlı korunur
+ * (örn. YouTube video kimlikleri: v=dQw4w9WgXcQ).
+ */
+function normalizeQuery(searchOrParams) {
+  if (!searchOrParams) return '';
+  const params =
+    searchOrParams instanceof URLSearchParams
+      ? searchOrParams
+      : new URLSearchParams(searchOrParams);
+
+  const entries = [];
+  for (const [key, value] of params.entries()) {
+    const cleanKey = key.trim().toLowerCase();
+    if (!cleanKey) continue;
+    entries.push([cleanKey, value]);
+  }
+
+  if (entries.length === 0) return '';
+
+  entries.sort((a, b) => {
+    if (a[0] !== b[0]) return a[0].localeCompare(b[0]);
+    return a[1].localeCompare(b[1]);
+  });
+
+  const sorted = new URLSearchParams();
+  for (const [key, value] of entries) {
+    sorted.append(key, value);
+  }
+  return sorted.toString();
+}
+
+/**
+ * Kullanıcı girdisini (alan adı, tam URL, profil yolu veya sorgu parametreli URL) kurala çevirir.
+ * Örn:
+ *   "https://www.youtube.com/"            -> "youtube.com"
+ *   "https://www.youtube.com/watch?v=abc" -> "youtube.com/watch?v=abc"
+ *   "https://x.com/kullanici/"            -> "x.com/kullanici"
+ *   "instagram.com"                       -> "instagram.com"
+ */
+export function normalizeRule(raw) {
+  if (typeof raw !== 'string') return null;
+  let trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // Şema yoksa https:// ekleyerek URL parser ile güvenli ayrıştır.
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
+    // chrome:// veya brave:// gibi şemasız internal adresleri engelle
+    if (/^(chrome|brave|edge|about|chrome-extension|moz-extension|file|javascript|data):/i.test(trimmed)) {
+      return null;
+    }
+    trimmed = 'https://' + trimmed;
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (BLOCKED_PROTOCOLS.has(parsed.protocol)) return null;
+
+  const host = stripLeadingWww(parsed.hostname);
+  if (!host || !host.includes('.')) return null;
+
+  // Alan adı karakter kontrolü
+  if (!/^[a-z0-9.-]+$/i.test(host) || host.startsWith('.') || host.endsWith('.')) {
+    return null;
+  }
+
+  const path = normalizePath(parsed.pathname);
+  const query = normalizeQuery(parsed.searchParams);
+  const base = path ? `${host}${path}` : host;
+  return query ? `${base}?${query}` : base;
+}
+
+/**
+ * Kuralı host, path ve query bileşenlerine ayırır.
+ */
+export function parseRule(rule) {
+  if (typeof rule !== 'string' || !rule) {
+    return { host: '', path: '', query: '' };
+  }
+
+  const qIdx = rule.indexOf('?');
+  const base = qIdx === -1 ? rule : rule.slice(0, qIdx);
+  const query = qIdx === -1 ? '' : rule.slice(qIdx + 1);
+
+  const slashIdx = base.indexOf('/');
+  if (slashIdx === -1) {
+    return { host: base, path: '', query };
+  }
+  return {
+    host: base.slice(0, slashIdx),
+    path: base.slice(slashIdx),
+    query
+  };
+}
+
+/**
+ * Verilen URL'nin kurala uyup uymadığını kontrol eder.
+ * - Alan adı kuralı (örn. "youtube.com"): alt alan adları dahil eşleşir.
+ * - Yol kuralı (örn. "x.com/kullanici"): aynı alan adı/alt alan adı ve
+ *   aynı yol (veya alt yolları: /status/...) ile eşleşir.
+ * - Sorgu kuralı (örn. "youtube.com/watch?v=abc"): belirtilen her key=value
+ *   çiftinin URL sorgu parametrelerinde bulunmasını doğrular.
+ */
+export function matchesRule(urlString, rule) {
+  if (!urlString || !rule) return false;
+
+  let parsed;
+  try {
+    parsed = new URL(urlString);
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return false;
+  }
+
+  const urlHost = stripLeadingWww(parsed.hostname);
+  const { host: ruleHost, path: rulePath, query: ruleQuery } = parseRule(rule);
+  if (!ruleHost) return false;
+
+  const hostMatches =
+    urlHost === ruleHost || urlHost.endsWith(`.${ruleHost}`);
+
+  if (!hostMatches) return false;
+
+  if (rulePath) {
+    const urlPath = normalizePath(parsed.pathname);
+    if (urlPath !== rulePath && !urlPath.startsWith(`${rulePath}/`)) {
+      return false;
+    }
+  }
+
+  if (ruleQuery) {
+    const requiredParams = new URLSearchParams(ruleQuery);
+    const urlEntries = [];
+    for (const [key, value] of parsed.searchParams.entries()) {
+      urlEntries.push([key.trim().toLowerCase(), value]);
+    }
+
+    for (const [reqKey, reqVal] of requiredParams.entries()) {
+      const normalizedKey = reqKey.trim().toLowerCase();
+      if (!normalizedKey) continue;
+      const found = urlEntries.some(
+        ([k, v]) => k === normalizedKey && v === reqVal
+      );
+      if (!found) return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Kurallar listesinde URL ile eşleşen ilk kuralı döner, yoksa null.
+ */
+export function findMatchingRule(urlString, rules) {
+  if (!urlString || !Array.isArray(rules) || rules.length === 0) return null;
+  for (const rule of rules) {
+    if (matchesRule(urlString, rule)) {
+      return rule;
+    }
+  }
+  return null;
+}
+
+export function shouldHideUrl(urlString, rules) {
+  return findMatchingRule(urlString, rules) !== null;
+}
+
+/**
+ * Kural yalnızca alan adı ise ve ALIAS_GROUPS içinde ilişkili alan adları varsa
+ * tüm grubu döner; yol veya sorgu içeren kurallarda [rule] döner.
+ */
+export function expandWithAliases(rule) {
+  if (typeof rule !== 'string' || !rule) return [];
+  const { host, path, query } = parseRule(rule);
+  if (!path && !query && Object.prototype.hasOwnProperty.call(ALIAS_GROUPS, host)) {
+    return [...ALIAS_GROUPS[host]];
+  }
+  return [rule];
+}
+
+/**
+ * URL'yi gizlilik dostu şekilde maskeler (örn. "x.com/••••••").
+ * Yol veya sorgu yoksa yalnızca alan adını döner.
+ */
+export function maskUrl(urlString) {
+  if (typeof urlString !== 'string' || !urlString.trim()) {
+    return '••••••';
+  }
+  try {
+    const parsed = new URL(urlString);
+    const host = stripLeadingWww(parsed.hostname);
+    if (!host) return '••••••';
+    const hasDetails =
+      (parsed.pathname && parsed.pathname !== '/') ||
+      Boolean(parsed.search) ||
+      Boolean(parsed.hash);
+    return hasDetails ? `${host}/••••••` : host;
+  } catch {
+    return '••••••';
+  }
+}
+
+/**
+ * Korumanın şu anda aktif olup olmadığını döner (açık ve duraklatılmamış).
+ */
+export function isActiveProtection(state, now = Date.now()) {
+  if (!state || !state.enabled) return false;
+  if (state.pausedUntil && now < state.pausedUntil) return false;
+  return true;
+}
+
+export function formatActiveTabHost(urlString) {
+  return normalizeRule(urlString ? getOriginOnly(urlString) : '');
+}
+
+function getOriginOnly(urlString) {
+  try {
+    const parsed = new URL(urlString);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    return parsed.origin;
+  } catch {
+    return '';
+  }
+}
