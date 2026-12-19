@@ -10,8 +10,8 @@
   <div class="pin-lock-screen" id="pinLockScreen" hidden>
     <div class="pin-lock-card">
       <div class="pin-lock-icon" id="pinLockIcon" aria-hidden="true"></div>
-      <h2 class="pin-lock-title">Fisilti Kilitli</h2>
-      <p class="pin-lock-subtitle">Devam etmek için PIN kodunu gir.</p>
+      <h2 class="pin-lock-title" data-i18n="lockTitle">Fisilti Kilitli</h2>
+      <p class="pin-lock-subtitle" data-i18n="lockSubtitle">Devam etmek için 4–6 haneli PIN kodunu gir.</p>
       <form id="pinUnlockForm" class="pin-unlock-form" autocomplete="off">
         <input
           type="password"
@@ -20,10 +20,12 @@
           inputmode="numeric"
           pattern="[0-9]{4,6}"
           maxlength="6"
-          placeholder="4–6 haneli PIN"
+          placeholder="PIN (4–6 hane)"
+          data-i18n-placeholder="lockPlaceholder"
           aria-label="PIN kodu"
+          data-i18n-aria-label="lockAria"
         >
-        <button type="submit" class="btn btn-primary btn-full">Kilidi Aç</button>
+        <button type="submit" class="btn btn-primary btn-full" data-i18n="unlockBtn">Kilidi Aç</button>
       </form>
       <p class="feedback pin-lock-feedback" id="pinUnlockFeedback" role="alert"></p>
     </div>
@@ -35,7 +37,7 @@
         <span class="brand-dot" id="statusDot"></span>
         <div class="brand-text">
           <h1>Fisilti</h1>
-          <p class="subtitle" id="statusText">Koruma aktif</p>
+          <p class="subtitle" id="statusText" data-i18n="statusActive">Koruma aktif</p>
         </div>
       </div>
       <div class="header-controls">
@@ -44,7 +46,9 @@
           class="icon-btn"
           id="lockNowBtn"
           title="Şimdi kilitle"
+          data-i18n-title="lockNowTitle"
           aria-label="Şimdi kilitle"
+          data-i18n-aria-label="lockNowTitle"
           hidden
         ></button>
         <button
@@ -54,21 +58,27 @@
           title="Açık temaya geç"
           aria-label="Açık temaya geç"
         ></button>
-        <label class="switch" title="Korumayı aç/kapat">
-          <input type="checkbox" id="enabledToggle" checked aria-label="Korumayı aç veya kapat">
+        <label class="switch" title="Korumayı aç/kapat" data-i18n-title="protectionSwitchTitle">
+          <input
+            type="checkbox"
+            id="enabledToggle"
+            checked
+            aria-label="Korumayı aç veya kapat"
+            data-i18n-aria-label="protectionSwitchAria"
+          >
           <span class="slider"></span>
         </label>
       </div>
     </header>
 
-    <nav class="tabs" role="tablist" aria-label="Bölümler">
-      <button type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="panel-rules" id="tab-rules" data-tab="rules">
+    <nav class="tabs" role="tablist" aria-label="Bölümler" data-i18n-aria-label="tabsAria">
+      <button type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="panel-rules" id="tab-rules" data-tab="rules" data-i18n="tabRules">
         Kurallar
       </button>
-      <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-log" id="tab-log" data-tab="log">
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-log" id="tab-log" data-tab="log" data-i18n="tabLog">
         Günlük
       </button>
-      <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-settings" id="tab-settings" data-tab="settings">
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="panel-settings" id="tab-settings" data-tab="settings" data-i18n="tabSettings">
         Ayarlar
       </button>
     </nav>
@@ -82,7 +92,7 @@
 
         <div class="presets">
           <div class="presets-header">
-            <span class="section-label">Hızlı ekle:</span>
+            <span class="section-label"><span data-i18n="quickAdd">Hızlı ekle</span>:</span>
             <button
               type="button"
               class="link-toggle-btn"
@@ -95,14 +105,14 @@
           </div>
           <div class="chip-row" id="presetChips"></div>
           <div class="presets-drawer" id="presetsDrawer" hidden>
-            <div class="cat-pills" id="presetCategoryPills" role="group" aria-label="Preset kategorileri"></div>
+            <div class="cat-pills" id="presetCategoryPills" role="group" aria-label="Preset kategorileri" data-i18n-aria-label="presetCategoriesAria"></div>
             <div class="chip-row presets-drawer-grid" id="presetDrawerChips"></div>
           </div>
         </div>
 
         <label class="alias-option">
           <input type="checkbox" id="expandAliasesToggle" checked>
-          <span>İlişkili adresleri de ekle (twitter.com, youtu.be...)</span>
+          <span data-i18n="expandAliases">İlişkili adresleri de ekle (twitter.com, youtu.be...)</span>
         </label>
       </section>
 
@@ -112,34 +122,42 @@
             type="text"
             id="ruleInput"
             placeholder="Örn: x.com, x.com/kullanici veya ?v=..."
+            data-i18n-placeholder="rulePlaceholder"
             aria-label="Site, profil veya sorgu adresi"
+            data-i18n-aria-label="ruleInputAria"
           >
-          <button type="submit" class="btn btn-primary">Ekle</button>
+          <select id="ruleDurationSelect" class="duration-select" aria-label="Kural süresi" data-i18n-aria-label="durationAria" title="Kural süresi" data-i18n-title="durationAria">
+            <option value="permanent" data-i18n="durPermanent">Kalıcı</option>
+            <option value="today" data-i18n="durToday">Bugün</option>
+            <option value="3d" data-i18n="dur3d">3 gün</option>
+            <option value="7d" data-i18n="dur7d">1 hafta</option>
+          </select>
+          <button type="submit" class="btn btn-primary" id="addRuleBtn" data-i18n="addBtn">Ekle</button>
         </form>
         <p class="feedback" id="rulesFeedback" role="status" aria-live="polite"></p>
       </section>
 
       <section class="list-section">
         <div class="list-header">
-          <span class="section-label">Gizlenen kurallar (<span id="ruleCount">0</span>)</span>
+          <span class="section-label"><span data-i18n="rulesHeader">Gizlenen kurallar</span> (<span id="ruleCount">0</span>)</span>
         </div>
         <ul class="rule-list" id="ruleList"></ul>
-        <p class="empty-state" id="rulesEmptyState">
+        <p class="empty-state" id="rulesEmptyState" data-i18n="rulesEmpty">
           Henüz site eklemedin. Yukarıdan bir site veya profil adresi ekle.
         </p>
       </section>
 
       <footer class="footer">
         <div class="footer-action-row">
-          <button type="button" class="btn btn-clean btn-grow" id="cleanNowBtn">
+          <button type="button" class="btn btn-clean btn-grow" id="cleanNowBtn" data-i18n="cleanExisting">
             Mevcut Geçmişi Temizle
           </button>
           <div class="counter-reset-group">
-            <span class="total-counter" id="cleanedCounter" title="Toplam silinen kayıt">0 silindi</span>
-            <button type="button" class="reset-link-btn" id="resetCountersBtn" title="Tüm sayaçları sıfırla">Sıfırla</button>
+            <span class="total-counter" id="cleanedCounter" title="Toplam silinen kayıt" data-i18n-title="cleanedTotalTitle">0 silindi</span>
+            <button type="button" class="reset-link-btn" id="resetCountersBtn" title="Tüm sayaçları sıfırla" data-i18n-title="resetTitle" data-i18n="resetBtn">Sıfırla</button>
           </div>
         </div>
-        <p class="hint">Sadece tarayıcı geçmişi silinir; oturumların açık kalır.</p>
+        <p class="hint" data-i18n="footerHint">Sadece tarayıcı geçmişi silinir; oturumların açık kalır.</p>
       </footer>
     </main>
 
@@ -148,11 +166,11 @@
       <div class="card log-toggle-card">
         <div class="card-row">
           <div>
-            <div class="card-title">Silinenleri kaydet (RAM)</div>
-            <p class="card-note">Sadece bellek (RAM) kullanılır; Brave kapanınca otomatik silinir.</p>
+            <div class="card-title" data-i18n="logToggleTitle">Silinenleri kaydet (RAM)</div>
+            <p class="card-note" data-i18n="logToggleNote">Sadece bellek (RAM) kullanılır; Brave kapanınca otomatik silinir.</p>
           </div>
-          <label class="switch switch-sm" title="RAM günlüğünü aç/kapat">
-            <input type="checkbox" id="logEnabledToggle" aria-label="Silinenleri RAM'de kaydet">
+          <label class="switch switch-sm" title="RAM günlüğünü aç/kapat" data-i18n-title="logToggleSwitchTitle">
+            <input type="checkbox" id="logEnabledToggle" aria-label="Silinenleri RAM'de kaydet" data-i18n-aria-label="logToggleSwitchAria">
             <span class="slider"></span>
           </label>
         </div>
@@ -164,15 +182,17 @@
           id="logSearchInput"
           class="search-input"
           placeholder="Günlükte filtrele (adres veya kural)..."
+          data-i18n-placeholder="logSearchPlaceholder"
           aria-label="Günlükte ara"
+          data-i18n-aria-label="logSearchAria"
         >
-        <button type="button" class="btn btn-danger-ghost btn-sm" id="clearLogBtn">
+        <button type="button" class="btn btn-danger-ghost btn-sm" id="clearLogBtn" data-i18n="logClearBtn">
           Günlüğü Temizle
         </button>
       </div>
 
       <ul class="log-list" id="logList"></ul>
-      <p class="empty-state" id="logEmptyState">
+      <p class="empty-state" id="logEmptyState" data-i18n="logEmptyOff">
         Günlük kaydı kapalı. Açtığında silinenler sadece RAM'de tutulur.
       </p>
       <p class="feedback" id="logFeedback" role="status" aria-live="polite"></p>
@@ -182,34 +202,34 @@
     <section class="tab-panel settings-panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
       <div class="card">
         <div class="card-header-line">
-          <span class="card-title">Geçici Duraklat</span>
+          <span class="card-title" data-i18n="pauseTitle">Geçici Duraklat</span>
           <span class="status-pill" id="pauseStatePill">Aktif</span>
         </div>
-        <p class="card-note">Süre dolduğunda koruma otomatik olarak yeniden başlar.</p>
+        <p class="card-note" data-i18n="pauseNote">Süre dolduğunda koruma otomatik olarak yeniden başlar.</p>
         <div class="btn-group">
-          <button type="button" class="btn btn-secondary btn-sm btn-grow" id="pause15Btn">15 dk</button>
-          <button type="button" class="btn btn-secondary btn-sm btn-grow" id="pause60Btn">1 saat</button>
-          <button type="button" class="btn btn-primary btn-sm btn-grow" id="resumeBtn" hidden>Devam Et</button>
+          <button type="button" class="btn btn-secondary btn-sm btn-grow" id="pause15Btn" data-i18n="pause15">15 dk</button>
+          <button type="button" class="btn btn-secondary btn-sm btn-grow" id="pause60Btn" data-i18n="pause60">1 saat</button>
+          <button type="button" class="btn btn-primary btn-sm btn-grow" id="resumeBtn" data-i18n="resumeBtn" hidden>Devam Et</button>
         </div>
       </div>
 
       <div class="card">
         <div class="card-header-line">
-          <span class="card-title">Arama Motoru Gizleyici</span>
+          <span class="card-title" data-i18n="searchEngineTitle">Arama Motoru Gizleyici</span>
           <span class="status-pill off" id="searchEnginePill">0 seçili</span>
         </div>
-        <p class="card-note">Seçilen arama motorlarındaki aramalar geçmişte görünmez (Gmail/Drive etkilenmez).</p>
+        <p class="card-note" data-i18n="searchEngineNote">Seçilen arama motorlarındaki aramalar geçmişte görünmez (Gmail/Drive etkilenmez).</p>
         <div class="chip-row engine-chips" id="searchEngineChips"></div>
       </div>
 
       <div class="card">
         <div class="card-row">
           <div>
-            <div class="card-title">Sessiz Link Arındırıcı</div>
-            <p class="card-note">Takip kodlarını (utm_, fbclid, gclid, igsh...) siler; temiz bağlantıyı geçmişte korur.</p>
+            <div class="card-title" data-i18n="cleanLinksTitle">Sessiz Link Arındırıcı</div>
+            <p class="card-note" data-i18n="cleanLinksNote">Takip kodlarını (utm_, fbclid, gclid, igsh...) siler; temiz bağlantıyı geçmişte korur.</p>
           </div>
-          <label class="switch switch-sm" title="Takip kodlu linkleri geçmişten temizle">
-            <input type="checkbox" id="cleanLinksToggle" aria-label="Sessiz Link Arındırıcıyı aç veya kapat">
+          <label class="switch switch-sm" title="Takip kodlu linkleri geçmişten temizle" data-i18n-title="cleanLinksSwitchTitle">
+            <input type="checkbox" id="cleanLinksToggle" aria-label="Sessiz Link Arındırıcıyı aç veya kapat" data-i18n-aria-label="cleanLinksSwitchAria">
             <span class="slider"></span>
           </label>
         </div>
@@ -219,13 +239,15 @@
               type="text"
               id="linkCleanerInput"
               placeholder="Takip kodlu linki yapıştır..."
+              data-i18n-placeholder="cleanLinksPlaceholder"
               aria-label="Temizlenecek link"
+              data-i18n-aria-label="cleanLinksInputAria"
             >
-            <button type="button" class="btn btn-secondary btn-sm" id="cleanLinkBtn">Arındır</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="cleanLinkBtn" data-i18n="cleanLinksBtn">Arındır</button>
           </div>
           <div class="clean-link-result" id="cleanLinkResult" hidden>
             <span class="clean-link-url" id="cleanLinkOutput"></span>
-            <button type="button" class="btn btn-primary btn-sm" id="copyCleanLinkBtn">Kopyala</button>
+            <button type="button" class="btn btn-primary btn-sm" id="copyCleanLinkBtn" data-i18n="copyBtn">Kopyala</button>
           </div>
           <div class="card-header-line">
             <span class="counter" id="cleanedLinksCounter">0 link temizlendi</span>
@@ -237,11 +259,11 @@
       <div class="card">
         <div class="card-row">
           <div>
-            <div class="card-title">İndirme Geçmişi</div>
-            <p class="card-note">Dosyalar silinmez; yalnızca indirme kaydı temizlenir.</p>
+            <div class="card-title" data-i18n="downloadsTitle">İndirme Geçmişi</div>
+            <p class="card-note" data-i18n="downloadsNote">Dosyalar silinmez; yalnızca indirme kaydı temizlenir.</p>
           </div>
-          <label class="switch switch-sm" title="İndirme geçmişini temizle">
-            <input type="checkbox" id="downloadsToggle" aria-label="İndirme geçmişi temizliğini aç veya kapat">
+          <label class="switch switch-sm" title="İndirme geçmişini temizle" data-i18n-title="downloadsSwitchTitle">
+            <input type="checkbox" id="downloadsToggle" aria-label="İndirme geçmişi temizliğini aç veya kapat" data-i18n-aria-label="downloadsSwitchAria">
             <span class="slider"></span>
           </label>
         </div>
@@ -250,42 +272,44 @@
       <div class="card">
         <div class="card-row">
           <div>
-            <div class="card-title">Otomatik Gizli Pencere</div>
-            <p class="card-note">Eşleşen siteleri otomatik olarak gizli pencerede açar.</p>
+            <div class="card-title" data-i18n="incognitoTitle">Otomatik Gizli Pencere</div>
+            <p class="card-note" data-i18n="incognitoNote">Eşleşen siteleri otomatik olarak gizli pencerede açar.</p>
           </div>
-          <label class="switch switch-sm" title="Otomatik gizli pencereye yönlendir">
-            <input type="checkbox" id="incognitoToggle" aria-label="Otomatik gizli pencere yönlendirmesini aç veya kapat">
+          <label class="switch switch-sm" title="Otomatik gizli pencereye yönlendir" data-i18n-title="incognitoSwitchTitle">
+            <input type="checkbox" id="incognitoToggle" aria-label="Otomatik gizli pencere yönlendirmesini aç veya kapat" data-i18n-aria-label="incognitoSwitchAria">
             <span class="slider"></span>
           </label>
         </div>
         <p class="inline-warning" id="incognitoWarning" hidden>
-          Gizli mod izni kapalı. <strong>Uzantılar → Fisilti → Ayrıntılar → Gizli modda izin ver</strong> ayarını aç.
+          <span data-i18n="incognitoWarningPrefix">Gizli mod izni kapalı.</span>
+          <strong data-i18n="incognitoWarningPath">Uzantılar → Fisilti → Ayrıntılar → Gizli modda izin ver</strong>
+          <span data-i18n="incognitoWarningSuffix">ayarını aç.</span>
         </p>
       </div>
 
       <div class="card">
         <div class="card-row">
           <div class="card-title-row">
-            <span class="card-title">Aktif Saatler (Zamanlama)</span>
+            <span class="card-title" data-i18n="scheduleTitle">Aktif Saatler (Zamanlama)</span>
             <span class="status-pill off" id="scheduleStatePill">Kapalı</span>
           </div>
-          <label class="switch switch-sm" title="Zamanlamayı aç/kapat">
-            <input type="checkbox" id="scheduleToggle" aria-label="Aktif saat zamanlamasını aç veya kapat">
+          <label class="switch switch-sm" title="Zamanlamayı aç/kapat" data-i18n-title="scheduleSwitchTitle">
+            <input type="checkbox" id="scheduleToggle" aria-label="Aktif saat zamanlamasını aç veya kapat" data-i18n-aria-label="scheduleSwitchAria">
             <span class="slider"></span>
           </label>
         </div>
         <div class="schedule-controls" id="scheduleControls">
           <div class="time-row">
             <label class="time-field">
-              <span>Başlangıç</span>
+              <span data-i18n="scheduleStart">Başlangıç</span>
               <input type="time" id="scheduleStartInput" value="09:00">
             </label>
             <label class="time-field">
-              <span>Bitiş</span>
+              <span data-i18n="scheduleEnd">Bitiş</span>
               <input type="time" id="scheduleEndInput" value="18:00">
             </label>
           </div>
-          <div class="day-pills" id="scheduleDayPills" role="group" aria-label="Aktif günler">
+          <div class="day-pills" id="scheduleDayPills" role="group" aria-label="Aktif günler" data-i18n-aria-label="scheduleDaysAria">
             <button type="button" class="day-pill" data-day="1">Pzt</button>
             <button type="button" class="day-pill" data-day="2">Sal</button>
             <button type="button" class="day-pill" data-day="3">Çar</button>
@@ -299,11 +323,11 @@
 
       <div class="card">
         <div class="card-header-line">
-          <span class="card-title">Popup PIN Kilidi</span>
+          <span class="card-title" data-i18n="pinTitle">Popup PIN Kilidi</span>
           <span class="status-pill off" id="pinStatePill">Kapalı</span>
         </div>
         <div id="pinSetupBox" class="pin-box">
-          <p class="card-note">Popup'ı açarken 4–6 haneli PIN sorar (yerel UI kilidi).</p>
+          <p class="card-note" data-i18n="pinNote">Popup'ı açarken 4–6 haneli PIN sorar (yerel UI kilidi).</p>
           <form id="pinSetupForm" class="input-row" autocomplete="off">
             <input
               type="password"
@@ -313,16 +337,18 @@
               pattern="[0-9]{4,6}"
               maxlength="6"
               placeholder="4–6 haneli PIN"
+              data-i18n-placeholder="pinNewPlaceholder"
               aria-label="Yeni PIN kodu"
+              data-i18n-aria-label="pinNewAria"
             >
-            <button type="submit" class="btn btn-primary btn-sm">PIN Belirle</button>
+            <button type="submit" class="btn btn-primary btn-sm" data-i18n="pinSetBtn">PIN Belirle</button>
           </form>
         </div>
         <div id="pinManageBox" class="pin-box" hidden>
           <div class="btn-group">
-            <button type="button" class="btn btn-secondary btn-sm btn-grow" id="pinLockCardBtn">Şimdi Kilitle</button>
-            <button type="button" class="btn btn-secondary btn-sm btn-grow" id="pinToggleChangeBtn">PIN Değiştir</button>
-            <button type="button" class="btn btn-danger-ghost btn-sm" id="pinToggleDisableBtn">Kaldır</button>
+            <button type="button" class="btn btn-secondary btn-sm btn-grow" id="pinLockCardBtn" data-i18n="pinLockNowBtn">Şimdi Kilitle</button>
+            <button type="button" class="btn btn-secondary btn-sm btn-grow" id="pinToggleChangeBtn" data-i18n="pinChangeBtn">PIN Değiştir</button>
+            <button type="button" class="btn btn-danger-ghost btn-sm" id="pinToggleDisableBtn" data-i18n="pinRemoveBtn">Kaldır</button>
           </div>
           <form id="pinChangeForm" class="pin-subform" autocomplete="off" hidden>
             <input
@@ -332,7 +358,9 @@
               inputmode="numeric"
               maxlength="6"
               placeholder="Mevcut PIN"
+              data-i18n-placeholder="pinCurrentPlaceholder"
               aria-label="Mevcut PIN"
+              data-i18n-aria-label="pinCurrentAria"
             >
             <input
               type="password"
@@ -341,9 +369,11 @@
               inputmode="numeric"
               maxlength="6"
               placeholder="Yeni PIN (4–6 hane)"
+              data-i18n-placeholder="pinChangeNewPlaceholder"
               aria-label="Yeni PIN"
+              data-i18n-aria-label="pinChangeNewAria"
             >
-            <button type="submit" class="btn btn-primary btn-sm">Güncelle</button>
+            <button type="submit" class="btn btn-primary btn-sm" data-i18n="pinUpdateBtn">Güncelle</button>
           </form>
           <form id="pinDisableForm" class="pin-subform" autocomplete="off" hidden>
             <input
@@ -353,45 +383,58 @@
               inputmode="numeric"
               maxlength="6"
               placeholder="Mevcut PIN"
+              data-i18n-placeholder="pinCurrentPlaceholder"
               aria-label="PIN'i kaldırmak için mevcut PIN"
+              data-i18n-aria-label="pinDisableCurrentAria"
             >
-            <button type="submit" class="btn btn-danger-ghost btn-sm">PIN'i Kaldır</button>
+            <button type="submit" class="btn btn-danger-ghost btn-sm" data-i18n="pinDisableConfirmBtn">PIN'i Kaldır</button>
           </form>
         </div>
         <p class="feedback" id="pinCardFeedback" role="status" aria-live="polite"></p>
       </div>
 
       <div class="card">
-        <span class="card-title">JSON Yedekleme</span>
-        <p class="card-note">Kurallarını dosya olarak dışa aktar veya başka bir yedekten birleştirerek içe aktar.</p>
+        <span class="card-title" data-i18n="backupTitle">JSON Yedekleme</span>
+        <p class="card-note" data-i18n="backupNote">Kurallarını dosya olarak dışa aktar veya başka bir yedekten birleştirerek içe aktar.</p>
         <div class="btn-group">
-          <button type="button" class="btn btn-secondary btn-sm btn-grow" id="exportBtn">Dışa Aktar</button>
-          <button type="button" class="btn btn-secondary btn-sm btn-grow" id="importBtn">İçe Aktar</button>
+          <button type="button" class="btn btn-secondary btn-sm btn-grow" id="exportBtn" data-i18n="exportBtn">Dışa Aktar</button>
+          <button type="button" class="btn btn-secondary btn-sm btn-grow" id="importBtn" data-i18n="importBtn">İçe Aktar</button>
           <input type="file" id="importFileInput" accept=".json,application/json" hidden>
         </div>
       </div>
 
       <div class="card">
         <div class="card-header-line">
-          <span class="card-title">Görünüm</span>
-          <div class="segmented" role="group" aria-label="Tema seçimi">
-            <button type="button" class="seg-btn active" id="themeDarkBtn" data-theme-value="dark">Koyu</button>
-            <button type="button" class="seg-btn" id="themeLightBtn" data-theme-value="light">Açık</button>
+          <span class="card-title" id="appearanceTitleLabel" data-i18n="appearanceTitle">Görünüm</span>
+          <div class="segmented" role="group" aria-label="Tema seçimi" data-i18n-aria-label="themeGroupAria">
+            <button type="button" class="seg-btn active" id="themeDarkBtn" data-theme-value="dark" data-i18n="themeDark">Koyu</button>
+            <button type="button" class="seg-btn" id="themeLightBtn" data-theme-value="light" data-i18n="themeLight">Açık</button>
           </div>
         </div>
-        <p class="card-note">Gece veya gündüz modunu seç; tercih kaydedilir.</p>
+        <p class="card-note" id="appearanceNoteLabel" data-i18n="appearanceNote">Gece veya gündüz modunu seç; tercih kaydedilir.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-header-line">
+          <span class="card-title" id="langTitleLabel" data-i18n="langTitle">Dil / Language</span>
+          <div class="segmented" role="group" aria-label="Dil seçimi" data-i18n-aria-label="langGroupAria">
+            <button type="button" class="seg-btn active" id="langTrBtn" data-lang-value="tr">TR</button>
+            <button type="button" class="seg-btn" id="langEnBtn" data-lang-value="en">EN</button>
+          </div>
+        </div>
+        <p class="card-note" id="langNoteLabel" data-i18n="langNote">Arayüz dilini seç.</p>
       </div>
 
       <div class="card shortcuts-card">
-        <span class="card-title">Kısayollar</span>
+        <span class="card-title" data-i18n="shortcutsTitle">Kısayollar</span>
         <ul class="shortcut-list">
           <li class="shortcut-item">
             <kbd>Alt+Shift+S</kbd>
-            <span>15 dk duraklat / devam</span>
+            <span data-i18n="shortcutPause">15 dk duraklat / devam</span>
           </li>
           <li class="shortcut-item">
             <kbd>Alt+Shift+X</kbd>
-            <span>Hızlı temizle</span>
+            <span data-i18n="shortcutClean">Hızlı temizle</span>
           </li>
         </ul>
       </div>

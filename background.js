@@ -5,6 +5,8 @@ import {
   MAX_LOG_ENTRIES,
   findMatchingRule,
   findMatchingSearchEngine,
+  getActiveRules,
+  pruneExpiredRules,
   hasTrackingParams,
   stripTrackingParams,
   maskUrl,
@@ -93,15 +95,51 @@ function normalizeState(stored = {}) {
     cleanLinksEnabled: Boolean(stored.cleanLinksEnabled),
     cleanedLinksCount: Number.isFinite(stored.cleanedLinksCount)
       ? stored.cleanedLinksCount
-      : 0
+      : 0,
+    disabledRules: Array.isArray(stored.disabledRules)
+      ? [...new Set(stored.disabledRules.filter((r) => typeof r === 'string'))]
+      : [],
+    ruleExpiries:
+      stored.ruleExpiries && typeof stored.ruleExpiries === 'object' && !Array.isArray(stored.ruleExpiries)
+        ? stored.ruleExpiries
+        : {},
+    language: stored.language === 'en' ? 'en' : 'tr'
   };
 }
 
+async function pruneExpiredStateIfNeeded(state) {
+  if (!state || !state.ruleExpiries || Object.keys(state.ruleExpiries).length === 0) {
+    return state;
+  }
+  const pruned = pruneExpiredRules(
+    state.rules,
+    state.ruleExpiries,
+    state.disabledRules
+  );
+  if (pruned.removed.length === 0) return state;
+
+  const updated = {
+    ...state,
+    rules: pruned.rules,
+    ruleExpiries: pruned.ruleExpiries,
+    disabledRules: pruned.disabledRules
+  };
+  cachedState = updated;
+  await chrome.storage.local.set({
+    rules: pruned.rules,
+    ruleExpiries: pruned.ruleExpiries,
+    disabledRules: pruned.disabledRules
+  });
+  return updated;
+}
+
 async function getState() {
-  if (cachedState) return cachedState;
+  if (cachedState) {
+    return pruneExpiredStateIfNeeded(cachedState);
+  }
   const stored = await chrome.storage.local.get(DEFAULT_STATE);
   cachedState = normalizeState(stored);
-  return cachedState;
+  return pruneExpiredStateIfNeeded(cachedState);
 }
 
 async function updateBadge(state) {
@@ -130,7 +168,13 @@ async function updateBadge(state) {
     return;
   }
 
-  const count = state.rules.length;
+  const activeRules = getActiveRules(
+    state.rules,
+    state.disabledRules,
+    state.ruleExpiries,
+    now
+  );
+  const count = activeRules.length;
   await chrome.action.setBadgeText({ text: count > 0 ? String(count) : '' });
   await chrome.action.setBadgeBackgroundColor({ color: '#fb542b' });
   await chrome.action.setTitle({
@@ -273,7 +317,12 @@ function appendLogEntries(newEntries) {
 }
 
 function matchHistoryTarget(url, state) {
-  const matchedRule = findMatchingRule(url, state.rules);
+  const activeRules = getActiveRules(
+    state.rules,
+    state.disabledRules,
+    state.ruleExpiries
+  );
+  const matchedRule = findMatchingRule(url, activeRules);
   if (matchedRule) {
     return { kind: 'rule', rule: matchedRule };
   }
@@ -427,7 +476,12 @@ async function maybeRedirectToIncognito(tabId, url) {
     const state = await getState();
     if (!state.incognitoRedirectEnabled || !isActiveProtection(state)) return;
 
-    const matchedRule = findMatchingRule(url, state.rules);
+    const activeRules = getActiveRules(
+      state.rules,
+      state.disabledRules,
+      state.ruleExpiries
+    );
+    const matchedRule = findMatchingRule(url, activeRules);
     if (!matchedRule) return;
 
     if (hasRecentIncognitoRedirect(guardKey)) return;
@@ -473,12 +527,17 @@ async function handleDownloadMatch(item) {
   const targetUrl = item.finalUrl || item.url || '';
   const referrerUrl = item.referrer || '';
 
+  const activeRules = getActiveRules(
+    state.rules,
+    state.disabledRules,
+    state.ruleExpiries
+  );
   let matchedUrl = '';
-  let matchedRule = findMatchingRule(targetUrl, state.rules);
+  let matchedRule = findMatchingRule(targetUrl, activeRules);
   if (matchedRule) {
     matchedUrl = targetUrl;
   } else if (referrerUrl) {
-    matchedRule = findMatchingRule(referrerUrl, state.rules);
+    matchedRule = findMatchingRule(referrerUrl, activeRules);
     if (matchedRule) matchedUrl = referrerUrl;
   }
 
@@ -655,6 +714,22 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   if (changes.cleanedLinksCount && Number.isFinite(changes.cleanedLinksCount.newValue)) {
     next.cleanedLinksCount = changes.cleanedLinksCount.newValue;
   }
+  if (changes.disabledRules) {
+    next.disabledRules = Array.isArray(changes.disabledRules.newValue)
+      ? [...new Set(changes.disabledRules.newValue.filter((r) => typeof r === 'string'))]
+      : [];
+  }
+  if (changes.ruleExpiries) {
+    next.ruleExpiries =
+      changes.ruleExpiries.newValue &&
+      typeof changes.ruleExpiries.newValue === 'object' &&
+      !Array.isArray(changes.ruleExpiries.newValue)
+        ? changes.ruleExpiries.newValue
+        : {};
+  }
+  if (changes.language) {
+    next.language = changes.language.newValue === 'en' ? 'en' : 'tr';
+  }
   cachedState = next;
   updateBadge(next);
 });
@@ -699,9 +774,11 @@ chrome.runtime.onStartup.addListener(async () => {
 // YALNIZCA kullanıcının "Kurallar" listesinde tanımladığı filtrelere uyan kayıtları siler.
 async function cleanExistingHistory() {
   const state = await getState();
-  const activeRules = Array.isArray(state.rules)
-    ? state.rules.filter((rule) => typeof rule === 'string' && rule.trim().length > 0)
-    : [];
+  const activeRules = getActiveRules(
+    state.rules,
+    state.disabledRules,
+    state.ruleExpiries
+  );
 
   if (activeRules.length === 0) {
     return { ok: true, deleted: 0 };

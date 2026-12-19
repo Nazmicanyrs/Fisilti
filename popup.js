@@ -9,10 +9,14 @@ import {
   parseRule,
   expandWithAliases,
   stripTrackingParams,
+  computeRuleExpiry,
+  formatExpiryRemaining,
+  pruneExpiredRules,
   isWithinSchedule,
   isOutsideSchedule,
   isActiveProtection
 } from './utils.js';
+import { t, TRANSLATIONS } from './i18n.js';
 
 // Lock screen & root
 const pinLockScreen = document.getElementById('pinLockScreen');
@@ -48,6 +52,8 @@ const presetDrawerChips = document.getElementById('presetDrawerChips');
 const expandAliasesToggle = document.getElementById('expandAliasesToggle');
 const addRuleForm = document.getElementById('addRuleForm');
 const ruleInput = document.getElementById('ruleInput');
+const ruleDurationSelect = document.getElementById('ruleDurationSelect');
+const addRuleBtn = document.getElementById('addRuleBtn');
 const rulesFeedback = document.getElementById('rulesFeedback');
 const ruleCount = document.getElementById('ruleCount');
 const cleanedCounter = document.getElementById('cleanedCounter');
@@ -107,6 +113,8 @@ const importBtn = document.getElementById('importBtn');
 const importFileInput = document.getElementById('importFileInput');
 const themeDarkBtn = document.getElementById('themeDarkBtn');
 const themeLightBtn = document.getElementById('themeLightBtn');
+const langTrBtn = document.getElementById('langTrBtn');
+const langEnBtn = document.getElementById('langEnBtn');
 const settingsFeedback = document.getElementById('settingsFeedback');
 
 const DEFAULT_SCHEDULE = {
@@ -165,7 +173,15 @@ function normalizeState(raw) {
       ? [...new Set(raw.hiddenSearchEngines.filter((id) => typeof id === 'string'))]
       : [],
     cleanLinksEnabled: Boolean(raw.cleanLinksEnabled),
-    cleanedLinksCount: Number.isFinite(raw.cleanedLinksCount) ? raw.cleanedLinksCount : 0
+    cleanedLinksCount: Number.isFinite(raw.cleanedLinksCount) ? raw.cleanedLinksCount : 0,
+    disabledRules: Array.isArray(raw.disabledRules)
+      ? [...new Set(raw.disabledRules.filter((r) => typeof r === 'string'))]
+      : [],
+    ruleExpiries:
+      raw.ruleExpiries && typeof raw.ruleExpiries === 'object' && !Array.isArray(raw.ruleExpiries)
+        ? raw.ruleExpiries
+        : {},
+    language: raw.language === 'en' ? 'en' : 'tr'
   };
 }
 
@@ -318,10 +334,13 @@ function createThemeIcon(theme) {
   return svg;
 }
 
+let lastCleanedLink = '';
+let lastCleanResultState = null; // null | { changed: boolean, removedParams: string[] }
+
 function applyTheme(theme) {
   currentTheme = theme === 'light' ? 'light' : 'dark';
   document.documentElement.dataset.theme = currentTheme;
-  const label = currentTheme === 'light' ? 'Koyu temaya geç' : 'Açık temaya geç';
+  const label = currentTheme === 'light' ? tr('themeToDark') : tr('themeToLight');
   themeToggleBtn.title = label;
   themeToggleBtn.setAttribute('aria-label', label);
   themeToggleBtn.replaceChildren(createThemeIcon(currentTheme));
@@ -335,10 +354,86 @@ async function setTheme(theme) {
   await chrome.storage.local.set({ theme: next });
 }
 
+function tr(key, vars = {}) {
+  return t(state.language, key, vars);
+}
+
+function applyLanguage() {
+  const lang = state.language === 'en' ? 'en' : 'tr';
+  document.documentElement.lang = lang;
+  langTrBtn?.classList.toggle('active', lang === 'tr');
+  langEnBtn?.classList.toggle('active', lang === 'en');
+
+  for (const el of document.querySelectorAll('[data-i18n]')) {
+    const key = el.getAttribute('data-i18n');
+    if (key) el.textContent = tr(key);
+  }
+  for (const el of document.querySelectorAll('[data-i18n-placeholder]')) {
+    const key = el.getAttribute('data-i18n-placeholder');
+    if (key) el.setAttribute('placeholder', tr(key));
+  }
+  for (const el of document.querySelectorAll('[data-i18n-aria-label]')) {
+    const key = el.getAttribute('data-i18n-aria-label');
+    if (key) el.setAttribute('aria-label', tr(key));
+  }
+  for (const el of document.querySelectorAll('[data-i18n-title]')) {
+    const key = el.getAttribute('data-i18n-title');
+    if (key) el.setAttribute('title', tr(key));
+  }
+
+  const dayNames = TRANSLATIONS[lang]?.days || TRANSLATIONS.tr.days;
+  for (const pill of scheduleDayPills) {
+    const day = Number(pill.dataset.day);
+    if (dayNames[day]) pill.textContent = dayNames[day];
+  }
+
+  // Keep theme toggle tooltip/aria synced with current language
+  const themeLabel = currentTheme === 'light' ? tr('themeToDark') : tr('themeToLight');
+  themeToggleBtn.title = themeLabel;
+  themeToggleBtn.setAttribute('aria-label', themeLabel);
+}
+
+async function setLanguage(lang) {
+  const next = lang === 'en' ? 'en' : 'tr';
+  state.language = next;
+  await chrome.storage.local.set({ language: next });
+  applyLanguage();
+  render();
+}
+
+async function toggleRuleEnabled(rule) {
+  const disabledSet = new Set(state.disabledRules || []);
+  if (disabledSet.has(rule)) {
+    disabledSet.delete(rule);
+  } else {
+    disabledSet.add(rule);
+  }
+  const nextDisabled = [...disabledSet];
+  state.disabledRules = nextDisabled;
+  await chrome.storage.local.set({ disabledRules: nextDisabled });
+  renderRules();
+}
+
 async function loadState() {
   const stored = await chrome.storage.local.get({ ...DEFAULT_STATE, theme: 'dark' });
   state = normalizeState(stored);
+  const pruned = pruneExpiredRules(
+    state.rules,
+    state.ruleExpiries,
+    state.disabledRules
+  );
+  if (pruned.removed.length > 0) {
+    state.rules = pruned.rules;
+    state.ruleExpiries = pruned.ruleExpiries;
+    state.disabledRules = pruned.disabledRules;
+    await chrome.storage.local.set({
+      rules: pruned.rules,
+      ruleExpiries: pruned.ruleExpiries,
+      disabledRules: pruned.disabledRules
+    });
+  }
   applyTheme(stored.theme);
+  applyLanguage();
 }
 
 async function refreshPinStatus() {
@@ -418,7 +513,7 @@ function renderPinLockState() {
   appRoot.hidden = locked;
   lockNowBtn.hidden = !pinStatus.enabled;
 
-  pinStatePill.textContent = pinStatus.enabled ? 'Aktif' : 'Kapalı';
+  pinStatePill.textContent = pinStatus.enabled ? tr('pinActive') : tr('pinOff');
   pinStatePill.className = pinStatus.enabled ? 'status-pill' : 'status-pill off';
   pinSetupBox.hidden = pinStatus.enabled;
   pinManageBox.hidden = !pinStatus.enabled;
@@ -431,7 +526,9 @@ function renderPinLockState() {
 function renderSearchEngines() {
   const selected = state.hiddenSearchEngines || [];
   searchEnginePill.textContent =
-    selected.length > 0 ? `${selected.length} aktif` : '0 seçili';
+    selected.length > 0
+      ? tr('searchEngineActive', { count: selected.length })
+      : tr('searchEngineNone');
   searchEnginePill.className =
     selected.length > 0 ? 'status-pill' : 'status-pill off';
 
@@ -443,8 +540,8 @@ function renderSearchEngines() {
     chip.className = active ? 'chip added' : 'chip';
     chip.textContent = active ? `✓ ${engine.label}` : `+ ${engine.label}`;
     chip.title = active
-      ? `${engine.label} gizlemesini kaldır`
-      : `${engine.label} aramalarını geçmişten gizle`;
+      ? tr('searchEngineRemoveTitle', { label: engine.label })
+      : tr('searchEngineAddTitle', { label: engine.label });
     chip.addEventListener('click', () => toggleSearchEngine(engine.id));
     searchEngineChips.appendChild(chip);
   }
@@ -464,11 +561,24 @@ async function toggleSearchEngine(engineId) {
   renderRules();
 }
 
+function renderRemovedParamsNote() {
+  if (!lastCleanResultState) {
+    removedParamsNote.textContent = '';
+    return;
+  }
+  removedParamsNote.textContent = lastCleanResultState.changed
+    ? tr('removedParamsLabel', { params: lastCleanResultState.removedParams.join(', ') })
+    : tr('noTrackingParams');
+}
+
 function renderSettingsFeatures() {
   // Search engines & link cleaner
   renderSearchEngines();
   cleanLinksToggle.checked = Boolean(state.cleanLinksEnabled);
-  cleanedLinksCounter.textContent = `${state.cleanedLinksCount || 0} link temizlendi`;
+  cleanedLinksCounter.textContent = tr('cleanedLinksTotal', {
+    count: state.cleanedLinksCount || 0
+  });
+  renderRemovedParamsNote();
 
   // Downloads toggle reflects both preference and granted permission
   downloadsToggle.checked = Boolean(
@@ -492,13 +602,13 @@ function renderSettingsFeatures() {
   }
 
   if (!sched.enabled) {
-    scheduleStatePill.textContent = 'Kapalı';
+    scheduleStatePill.textContent = tr('scheduleOff');
     scheduleStatePill.className = 'status-pill off';
   } else if (isWithinSchedule(sched)) {
-    scheduleStatePill.textContent = 'Şu an aktif';
+    scheduleStatePill.textContent = tr('scheduleNowActive');
     scheduleStatePill.className = 'status-pill';
   } else {
-    scheduleStatePill.textContent = 'Şu an zaman dışı';
+    scheduleStatePill.textContent = tr('scheduleNowOutside');
     scheduleStatePill.className = 'status-pill schedule';
   }
 }
@@ -517,29 +627,29 @@ function renderStatus() {
   statusText.classList.toggle('schedule', outsideSchedule);
 
   if (!state.enabled) {
-    statusText.textContent = 'Koruma kapalı';
-    pauseStatePill.textContent = 'Kapalı';
+    statusText.textContent = tr('statusOff');
+    pauseStatePill.textContent = tr('statusStateOff');
     pauseStatePill.className = 'status-pill off';
     resumeBtn.hidden = true;
     pause15Btn.disabled = true;
     pause60Btn.disabled = true;
   } else if (paused) {
-    statusText.textContent = `Duraklatıldı (${remainingMin} dk)`;
-    pauseStatePill.textContent = `${remainingMin} dk kaldı`;
+    statusText.textContent = tr('statusPaused', { min: remainingMin });
+    pauseStatePill.textContent = tr('statusPausedRemaining', { min: remainingMin });
     pauseStatePill.className = 'status-pill paused';
     resumeBtn.hidden = false;
     pause15Btn.disabled = false;
     pause60Btn.disabled = false;
   } else if (outsideSchedule) {
-    statusText.textContent = 'Zaman dışı';
-    pauseStatePill.textContent = 'Zaman dışı';
+    statusText.textContent = tr('statusSchedule');
+    pauseStatePill.textContent = tr('statusSchedule');
     pauseStatePill.className = 'status-pill schedule';
     resumeBtn.hidden = true;
     pause15Btn.disabled = false;
     pause60Btn.disabled = false;
   } else if (active) {
-    statusText.textContent = 'Koruma aktif';
-    pauseStatePill.textContent = 'Aktif';
+    statusText.textContent = tr('statusActive');
+    pauseStatePill.textContent = tr('statusStateActive');
     pauseStatePill.className = 'status-pill';
     resumeBtn.hidden = true;
     pause15Btn.disabled = false;
@@ -550,16 +660,16 @@ function renderStatus() {
 function renderCurrentTabButton() {
   if (!activeTabHost) {
     addCurrentTabBtn.disabled = true;
-    addCurrentTabLabel.textContent = 'Bu sekme eklenemez';
+    addCurrentTabLabel.textContent = tr('currentTabBlocked');
     return;
   }
   const alreadyAdded = state.rules.includes(activeTabHost);
   if (alreadyAdded) {
     addCurrentTabBtn.disabled = true;
-    addCurrentTabLabel.textContent = `✓ ${activeTabHost} listede`;
+    addCurrentTabLabel.textContent = tr('currentTabAdded', { host: activeTabHost });
   } else {
     addCurrentTabBtn.disabled = false;
-    addCurrentTabLabel.textContent = `+ Bu siteyi ekle: ${activeTabHost}`;
+    addCurrentTabLabel.textContent = tr('addCurrentTab', { host: activeTabHost });
   }
 }
 
@@ -589,11 +699,14 @@ function createPresetChip(preset) {
   chip.className = added ? 'chip added' : 'chip';
   chip.textContent = added ? `✓ ${preset}` : `+ ${preset}`;
   if (added) {
-    chip.title = `${preset} kuralını kaldır`;
+    chip.title = tr('presetRemoveTitle', { preset });
   } else if (extraAliases.length > 0) {
-    chip.title = `${preset} ekle (ilişkili: ${extraAliases.join(', ')})`;
+    chip.title = tr('presetAddAliasTitle', {
+      preset,
+      aliases: extraAliases.join(', ')
+    });
   } else {
-    chip.title = `${preset} ekle`;
+    chip.title = tr('presetAddTitle', { preset });
   }
 
   chip.addEventListener('click', () => {
@@ -610,16 +723,20 @@ function renderPresetDrawer() {
   const totalCount = getAllPresetItems().length;
   togglePresetsBtn.setAttribute('aria-expanded', String(presetsExpanded));
   togglePresetsBtn.textContent = presetsExpanded
-    ? 'Gizle ▴'
-    : `Tümü (${totalCount}) ▾`;
+    ? tr('hideAll')
+    : tr('showAll', { count: totalCount });
   presetsDrawer.hidden = !presetsExpanded;
 
   if (!presetsExpanded) return;
 
   presetCategoryPills.innerHTML = '';
   const filterOptions = [
-    { id: 'all', label: 'Tümü' },
-    ...PRESET_CATEGORIES.map((cat) => ({ id: cat.id, label: cat.label }))
+    { id: 'all', label: tr('allCategory') },
+    ...PRESET_CATEGORIES.map((cat) => {
+      const key = `cat_${cat.id}`;
+      const translated = tr(key);
+      return { id: cat.id, label: translated !== key ? translated : cat.label };
+    })
   ];
   for (const option of filterOptions) {
     const pill = document.createElement('button');
@@ -656,17 +773,18 @@ function renderPresets() {
 function getRuleBadgeMeta(rule) {
   const { path, query } = parseRule(rule);
   if (query) {
-    return { cls: 'query', label: 'Sorgu' };
+    return { cls: 'query', label: tr('badgeQuery') };
   }
   if (path) {
-    return { cls: 'path', label: 'Sayfa' };
+    return { cls: 'path', label: tr('badgePath') };
   }
-  return { cls: 'domain', label: 'Site' };
+  return { cls: 'domain', label: tr('badgeDomain') };
 }
 
 function renderRules() {
-  ruleCount.textContent = String(state.rules.length);
-  cleanedCounter.textContent = `${state.cleanedCount} silindi`;
+  const liveCountEl = document.getElementById('ruleCount');
+  if (liveCountEl) liveCountEl.textContent = String(state.rules.length);
+  cleanedCounter.textContent = tr('cleanedTotal', { count: state.cleanedCount });
   const hasAnyCount =
     state.cleanedCount > 0 ||
     (state.cleanedLinksCount || 0) > 0 ||
@@ -683,12 +801,17 @@ function renderRules() {
   rulesEmptyState.style.display = 'none';
   cleanNowBtn.disabled = false;
 
+  const disabledSet = new Set(state.disabledRules || []);
+  const expiries = state.ruleExpiries || {};
+
   for (const rule of state.rules) {
     const badgeMeta = getRuleBadgeMeta(rule);
+    const isRuleEnabled = !disabledSet.has(rule);
+    const expiresAt = expiries[rule];
     const hitCount = Number.isFinite(state.ruleCounts[rule]) ? state.ruleCounts[rule] : 0;
 
     const li = document.createElement('li');
-    li.className = 'rule-item';
+    li.className = isRuleEnabled ? 'rule-item' : 'rule-item disabled';
 
     const info = document.createElement('div');
     info.className = 'rule-info';
@@ -705,23 +828,50 @@ function renderRules() {
     info.appendChild(badge);
     info.appendChild(text);
 
+    if (Number.isFinite(expiresAt) && expiresAt > 0) {
+      const expPill = document.createElement('span');
+      expPill.className = 'expiry-pill';
+      expPill.textContent = formatExpiryRemaining(expiresAt, state.language);
+      expPill.title = new Date(expiresAt).toLocaleString();
+      info.appendChild(expPill);
+    }
+
     const actions = document.createElement('div');
     actions.className = 'rule-actions';
 
     const hits = document.createElement('span');
     hits.className = hitCount > 0 ? 'hit-badge nonzero' : 'hit-badge';
     hits.textContent = String(hitCount);
-    hits.title = `${hitCount} kez silindi`;
+    hits.title = tr('cleanedTotal', { count: hitCount });
+
+    const toggleLabel = document.createElement('label');
+    toggleLabel.className = 'switch-xs';
+    toggleLabel.title = isRuleEnabled
+      ? tr('ruleEnabledTitle')
+      : tr('ruleDisabledTitle');
+    const toggleInput = document.createElement('input');
+    toggleInput.type = 'checkbox';
+    toggleInput.checked = isRuleEnabled;
+    toggleInput.setAttribute(
+      'aria-label',
+      `${rule} — ${isRuleEnabled ? tr('ruleEnabledTitle') : tr('ruleDisabledTitle')}`
+    );
+    toggleInput.addEventListener('change', () => toggleRuleEnabled(rule));
+    const toggleSlider = document.createElement('span');
+    toggleSlider.className = 'slider';
+    toggleLabel.appendChild(toggleInput);
+    toggleLabel.appendChild(toggleSlider);
 
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'delete-btn';
     delBtn.textContent = '×';
-    delBtn.title = `${rule} kuralını kaldır`;
-    delBtn.setAttribute('aria-label', `${rule} kuralını kaldır`);
+    delBtn.title = tr('ruleRemoveAria', { rule });
+    delBtn.setAttribute('aria-label', tr('ruleRemoveAria', { rule }));
     delBtn.addEventListener('click', () => removeRule(rule));
 
     actions.appendChild(hits);
+    actions.appendChild(toggleLabel);
     actions.appendChild(delBtn);
 
     li.appendChild(info);
@@ -748,12 +898,11 @@ function renderLog() {
   if (filtered.length === 0) {
     logEmptyState.style.display = 'block';
     if (!state.logEnabled && logEntries.length === 0) {
-      logEmptyState.textContent =
-        "Günlük kaydı kapalı. Açtığında silinenler sadece RAM'de tutulur.";
+      logEmptyState.textContent = tr('logEmptyOff');
     } else if (query && logEntries.length > 0) {
-      logEmptyState.textContent = 'Aramayla eşleşen kayıt yok.';
+      logEmptyState.textContent = tr('logEmptySearch');
     } else {
-      logEmptyState.textContent = 'Henüz kaydedilmiş silme yok.';
+      logEmptyState.textContent = tr('logEmptyNone');
     }
     return;
   }
@@ -782,8 +931,9 @@ function renderLog() {
       const eyeBtn = document.createElement('button');
       eyeBtn.type = 'button';
       eyeBtn.className = isRevealed ? 'eye-btn active' : 'eye-btn';
-      eyeBtn.title = isRevealed ? 'URL gizle' : 'Tam URL göster';
-      eyeBtn.setAttribute('aria-label', isRevealed ? 'URL gizle' : 'Tam URL göster');
+      const eyeLabel = isRevealed ? tr('logHideUrl') : tr('logShowUrl');
+      eyeBtn.title = eyeLabel;
+      eyeBtn.setAttribute('aria-label', eyeLabel);
       eyeBtn.appendChild(createEyeIcon(isRevealed));
       eyeBtn.addEventListener('click', () => {
         if (revealedLogKeys.has(entryKey)) {
@@ -801,7 +951,7 @@ function renderLog() {
 
     const rulePill = document.createElement('span');
     rulePill.className = 'rule-pill';
-    rulePill.textContent = entry.rule || 'Kural';
+    rulePill.textContent = entry.rule || tr('logRuleFallback');
     rulePill.title = entry.rule || '';
 
     const time = document.createElement('span');
@@ -830,11 +980,7 @@ function render() {
 async function addRule(rawValue) {
   const normalized = normalizeRule(rawValue);
   if (!normalized) {
-    setFeedback(
-      rulesFeedback,
-      'Geçerli bir site veya URL gir (örn. youtube.com).',
-      'error'
-    );
+    setFeedback(rulesFeedback, tr('fbInvalidRule'), 'error');
     return;
   }
 
@@ -844,29 +990,47 @@ async function addRule(rawValue) {
   const toAdd = candidates.filter((item) => !state.rules.includes(item));
 
   if (toAdd.length === 0) {
-    setFeedback(rulesFeedback, `${normalized} zaten listede.`, 'error');
+    setFeedback(rulesFeedback, tr('fbRuleExists', { rule: normalized }), 'error');
     return;
   }
 
+  const duration = ruleDurationSelect?.value || 'permanent';
+  const expiresAt = computeRuleExpiry(duration);
+  const nextExpiries = { ...(state.ruleExpiries || {}) };
+  if (expiresAt > 0) {
+    for (const item of toAdd) {
+      nextExpiries[item] = expiresAt;
+    }
+  }
+
   const nextRules = [...toAdd, ...state.rules];
-  state = { ...state, rules: nextRules };
-  await chrome.storage.local.set({ rules: nextRules });
+  state = { ...state, rules: nextRules, ruleExpiries: nextExpiries };
+  await chrome.storage.local.set({ rules: nextRules, ruleExpiries: nextExpiries });
   ruleInput.value = '';
+  if (ruleDurationSelect) ruleDurationSelect.value = 'permanent';
   render();
 
-  if (toAdd.length === 1) {
-    setFeedback(rulesFeedback, `${toAdd[0]} eklendi.`, 'success');
-  } else {
-    setFeedback(rulesFeedback, `${toAdd.join(', ')} eklendi.`, 'success');
-  }
+  setFeedback(rulesFeedback, tr('fbRuleAdded', { rules: toAdd.join(', ') }), 'success');
 }
 
 async function removeRule(rule) {
   const nextRules = state.rules.filter((item) => item !== rule);
-  state = { ...state, rules: nextRules };
-  await chrome.storage.local.set({ rules: nextRules });
+  const nextDisabled = (state.disabledRules || []).filter((item) => item !== rule);
+  const nextExpiries = { ...(state.ruleExpiries || {}) };
+  delete nextExpiries[rule];
+  state = {
+    ...state,
+    rules: nextRules,
+    disabledRules: nextDisabled,
+    ruleExpiries: nextExpiries
+  };
+  await chrome.storage.local.set({
+    rules: nextRules,
+    disabledRules: nextDisabled,
+    ruleExpiries: nextExpiries
+  });
   render();
-  setFeedback(rulesFeedback, `${rule} kaldırıldı.`);
+  setFeedback(rulesFeedback, tr('fbRuleRemoved', { rule }));
 }
 
 async function pauseFor(minutes) {
@@ -879,16 +1043,17 @@ async function pauseFor(minutes) {
       state.pausedUntil = Number.isFinite(response.pausedUntil) ? response.pausedUntil : 0;
       renderStatus();
       if (minutes === 0) {
-        setFeedback(settingsFeedback, 'Koruma yeniden başlatıldı.', 'success');
+        setFeedback(settingsFeedback, tr('fbProtectionResumed'), 'success');
       } else {
-        const label = minutes === 60 ? '1 saat' : `${minutes} dk`;
-        setFeedback(settingsFeedback, `Koruma ${label} duraklatıldı.`, 'success');
+        const duration =
+          minutes === 60 ? tr('fbDurationHour') : tr('fbDurationMin', { min: minutes });
+        setFeedback(settingsFeedback, tr('fbProtectionPaused', { duration }), 'success');
       }
     } else {
-      setFeedback(settingsFeedback, 'Durum güncellenemedi.', 'error');
+      setFeedback(settingsFeedback, tr('fbStatusUpdateFailed'), 'error');
     }
   } catch {
-    setFeedback(settingsFeedback, 'Arka plan servisine ulaşılamadı.', 'error');
+    setFeedback(settingsFeedback, tr('fbBgUnreachable'), 'error');
   }
 }
 
@@ -910,7 +1075,7 @@ function exportRulesJson() {
   link.click();
   link.remove();
   URL.revokeObjectURL(url);
-  setFeedback(settingsFeedback, `${state.rules.length} kural dışa aktarıldı.`, 'success');
+  setFeedback(settingsFeedback, tr('fbExported', { count: state.rules.length }), 'success');
 }
 
 async function importRulesJson(file) {
@@ -925,7 +1090,7 @@ async function importRulesJson(file) {
         : null;
 
     if (!rawList) {
-      setFeedback(settingsFeedback, 'Geçersiz yedek dosyası formatı.', 'error');
+      setFeedback(settingsFeedback, tr('fbInvalidBackup'), 'error');
       return;
     }
 
@@ -940,7 +1105,7 @@ async function importRulesJson(file) {
     }
 
     if (added.length === 0) {
-      setFeedback(settingsFeedback, 'Eklenecek yeni geçerli kural bulunamadı.');
+      setFeedback(settingsFeedback, tr('fbNoNewRules'));
       return;
     }
 
@@ -948,9 +1113,9 @@ async function importRulesJson(file) {
     state = { ...state, rules: nextRules };
     await chrome.storage.local.set({ rules: nextRules });
     render();
-    setFeedback(settingsFeedback, `${added.length} yeni kural içe aktarıldı.`, 'success');
+    setFeedback(settingsFeedback, tr('fbImported', { count: added.length }), 'success');
   } catch {
-    setFeedback(settingsFeedback, 'JSON dosyası okunamadı.', 'error');
+    setFeedback(settingsFeedback, tr('fbJsonReadError'), 'error');
   } finally {
     importFileInput.value = '';
   }
@@ -976,7 +1141,7 @@ async function lockPopupNow() {
       renderPinLockState();
     }
   } catch {
-    setFeedback(pinCardFeedback, 'Kilitlenemedi.', 'error');
+    setFeedback(pinCardFeedback, tr('fbLockFailed'), 'error');
   }
 }
 
@@ -992,7 +1157,7 @@ pinUnlockForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const pin = pinUnlockInput.value.trim();
   if (!/^\d{4,6}$/.test(pin)) {
-    setFeedback(pinUnlockFeedback, 'PIN 4–6 haneli sayı olmalı.', 'error');
+    setFeedback(pinUnlockFeedback, tr('fbPinFormat'), 'error');
     return;
   }
   try {
@@ -1007,10 +1172,10 @@ pinUnlockForm.addEventListener('submit', async (event) => {
     } else {
       pinUnlockInput.value = '';
       pinUnlockInput.focus();
-      setFeedback(pinUnlockFeedback, 'Hatalı PIN kodu.', 'error');
+      setFeedback(pinUnlockFeedback, tr('fbPinWrong'), 'error');
     }
   } catch {
-    setFeedback(pinUnlockFeedback, 'Arka plan servisine ulaşılamadı.', 'error');
+    setFeedback(pinUnlockFeedback, tr('fbBgUnreachable'), 'error');
   }
 });
 
@@ -1030,7 +1195,7 @@ downloadsToggle.addEventListener('change', async () => {
       downloadsToggle.checked = false;
       state.downloadsCleanEnabled = false;
       await chrome.storage.local.set({ downloadsCleanEnabled: false });
-      setFeedback(settingsFeedback, 'İndirmeler izni verilmedi.', 'error');
+      setFeedback(settingsFeedback, tr('fbDownloadsDenied'), 'error');
       return;
     }
   }
@@ -1038,7 +1203,7 @@ downloadsToggle.addEventListener('change', async () => {
   await chrome.storage.local.set({ downloadsCleanEnabled: wantEnabled });
   setFeedback(
     settingsFeedback,
-    wantEnabled ? 'İndirme geçmişi temizliği açıldı.' : 'İndirme geçmişi temizliği kapatıldı.',
+    wantEnabled ? tr('fbDownloadsOn') : tr('fbDownloadsOff'),
     'success'
   );
 });
@@ -1049,11 +1214,11 @@ incognitoToggle.addEventListener('change', async () => {
   await chrome.storage.local.set({ incognitoRedirectEnabled: enabled });
   await refreshPermissionsStatus();
   if (enabled && !incognitoAllowed) {
-    setFeedback(settingsFeedback, 'Gizli mod izni gerekli.', 'error');
+    setFeedback(settingsFeedback, tr('fbIncognitoNeeded'), 'error');
   } else {
     setFeedback(
       settingsFeedback,
-      enabled ? 'Otomatik gizli pencere açıldı.' : 'Otomatik gizli pencere kapatıldı.',
+      enabled ? tr('fbIncognitoOn') : tr('fbIncognitoOff'),
       'success'
     );
   }
@@ -1088,7 +1253,7 @@ pinSetupForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const pin = pinNewInput.value.trim();
   if (!/^\d{4,6}$/.test(pin)) {
-    setFeedback(pinCardFeedback, 'PIN 4–6 haneli sayı olmalı.', 'error');
+    setFeedback(pinCardFeedback, tr('fbPinFormat'), 'error');
     return;
   }
   try {
@@ -1097,12 +1262,12 @@ pinSetupForm.addEventListener('submit', async (event) => {
       pinNewInput.value = '';
       pinStatus = { enabled: true, unlocked: true };
       renderPinLockState();
-      setFeedback(pinCardFeedback, 'PIN kilidi etkinleştirildi.', 'success');
+      setFeedback(pinCardFeedback, tr('fbPinEnabled'), 'success');
     } else {
-      setFeedback(pinCardFeedback, response?.error || 'PIN ayarlanamadı.', 'error');
+      setFeedback(pinCardFeedback, response?.error || tr('fbPinSetFailed'), 'error');
     }
   } catch {
-    setFeedback(pinCardFeedback, 'Arka plan servisine ulaşılamadı.', 'error');
+    setFeedback(pinCardFeedback, tr('fbBgUnreachable'), 'error');
   }
 });
 
@@ -1125,7 +1290,7 @@ pinChangeForm.addEventListener('submit', async (event) => {
   const currentPin = pinChangeCurrentInput.value.trim();
   const pin = pinChangeNewInput.value.trim();
   if (!/^\d{4,6}$/.test(pin)) {
-    setFeedback(pinCardFeedback, 'Yeni PIN 4–6 haneli sayı olmalı.', 'error');
+    setFeedback(pinCardFeedback, tr('fbNewPinFormat'), 'error');
     return;
   }
   try {
@@ -1138,12 +1303,12 @@ pinChangeForm.addEventListener('submit', async (event) => {
       pinChangeCurrentInput.value = '';
       pinChangeNewInput.value = '';
       pinChangeForm.hidden = true;
-      setFeedback(pinCardFeedback, 'PIN güncellendi.', 'success');
+      setFeedback(pinCardFeedback, tr('fbPinUpdated'), 'success');
     } else {
-      setFeedback(pinCardFeedback, response?.error || 'Mevcut PIN hatalı.', 'error');
+      setFeedback(pinCardFeedback, response?.error || tr('fbPinCurrentWrong'), 'error');
     }
   } catch {
-    setFeedback(pinCardFeedback, 'Arka plan servisine ulaşılamadı.', 'error');
+    setFeedback(pinCardFeedback, tr('fbBgUnreachable'), 'error');
   }
 });
 
@@ -1160,12 +1325,12 @@ pinDisableForm.addEventListener('submit', async (event) => {
       pinDisableForm.hidden = true;
       pinStatus = { enabled: false, unlocked: true };
       renderPinLockState();
-      setFeedback(pinCardFeedback, 'PIN kilidi kaldırıldı.', 'success');
+      setFeedback(pinCardFeedback, tr('fbPinDisabled'), 'success');
     } else {
-      setFeedback(pinCardFeedback, response?.error || 'Mevcut PIN hatalı.', 'error');
+      setFeedback(pinCardFeedback, response?.error || tr('fbPinCurrentWrong'), 'error');
     }
   } catch {
-    setFeedback(pinCardFeedback, 'Arka plan servisine ulaşılamadı.', 'error');
+    setFeedback(pinCardFeedback, tr('fbBgUnreachable'), 'error');
   }
 });
 
@@ -1182,6 +1347,8 @@ themeToggleBtn.addEventListener('click', () => {
 
 themeDarkBtn.addEventListener('click', () => setTheme('dark'));
 themeLightBtn.addEventListener('click', () => setTheme('light'));
+langTrBtn?.addEventListener('click', () => setLanguage('tr'));
+langEnBtn?.addEventListener('click', () => setLanguage('en'));
 
 addCurrentTabBtn.addEventListener('click', () => {
   if (activeTabHost) addRule(activeTabHost);
@@ -1199,8 +1366,7 @@ addRuleForm.addEventListener('submit', (event) => {
 
 cleanNowBtn.addEventListener('click', async () => {
   cleanNowBtn.disabled = true;
-  const originalText = cleanNowBtn.textContent;
-  cleanNowBtn.textContent = 'Temizleniyor...';
+  cleanNowBtn.textContent = tr('cleaningBtn');
 
   try {
     const response = await chrome.runtime.sendMessage({ type: 'CLEAN_EXISTING' });
@@ -1210,25 +1376,19 @@ cleanNowBtn.addEventListener('click', async () => {
       const deleted = response.deleted ?? 0;
       setFeedback(
         rulesFeedback,
-        deleted > 0
-          ? `${deleted} geçmiş kaydı silindi.`
-          : 'Eşleşen geçmiş kaydı bulunamadı.',
+        deleted > 0 ? tr('fbCleanResult', { count: deleted }) : tr('fbCleanNone'),
         'success'
       );
       if (currentTab === 'log') {
         fetchLog();
       }
     } else {
-      setFeedback(
-        rulesFeedback,
-        response?.error || 'Temizleme sırasında hata oluştu.',
-        'error'
-      );
+      setFeedback(rulesFeedback, response?.error || tr('fbCleanError'), 'error');
     }
   } catch {
-    setFeedback(rulesFeedback, 'Arka plan servisine ulaşılamadı.', 'error');
+    setFeedback(rulesFeedback, tr('fbBgUnreachable'), 'error');
   } finally {
-    cleanNowBtn.textContent = originalText;
+    cleanNowBtn.textContent = tr('cleanExisting');
     cleanNowBtn.disabled = state.rules.length === 0;
   }
 });
@@ -1240,7 +1400,7 @@ logEnabledToggle.addEventListener('change', async () => {
   renderLog();
   setFeedback(
     logFeedback,
-    logEnabled ? 'RAM günlüğü açıldı.' : 'RAM günlüğü kapatıldı.',
+    logEnabled ? tr('fbLogOn') : tr('fbLogOff'),
     'success'
   );
 });
@@ -1254,12 +1414,12 @@ clearLogBtn.addEventListener('click', async () => {
       logEntries = [];
       revealedLogKeys.clear();
       renderLog();
-      setFeedback(logFeedback, 'Günlük temizlendi.', 'success');
+      setFeedback(logFeedback, tr('fbLogCleared'), 'success');
     } else {
-      setFeedback(logFeedback, 'Günlük temizlenemedi.', 'error');
+      setFeedback(logFeedback, tr('fbLogClearFailed'), 'error');
     }
   } catch {
-    setFeedback(logFeedback, 'Arka plan servisine ulaşılamadı.', 'error');
+    setFeedback(logFeedback, tr('fbBgUnreachable'), 'error');
   }
 });
 
@@ -1273,8 +1433,6 @@ importFileInput.addEventListener('change', () => {
   importRulesJson(importFileInput.files?.[0]);
 });
 
-let lastCleanedLink = '';
-
 cleanLinksToggle.addEventListener('change', async () => {
   const next = cleanLinksToggle.checked;
   state.cleanLinksEnabled = next;
@@ -1282,7 +1440,7 @@ cleanLinksToggle.addEventListener('change', async () => {
   renderRules();
   setFeedback(
     settingsFeedback,
-    next ? 'Sessiz Link Arındırıcı aktif.' : 'Sessiz Link Arındırıcı kapalı.',
+    next ? tr('fbLinkCleanerOn') : tr('fbLinkCleanerOff'),
     next ? 'success' : ''
   );
 });
@@ -1290,24 +1448,23 @@ cleanLinksToggle.addEventListener('change', async () => {
 cleanLinkBtn.addEventListener('click', () => {
   const raw = linkCleanerInput.value.trim();
   if (!raw) {
-    setFeedback(settingsFeedback, 'Temizlenecek bir link yapıştır.', 'error');
+    setFeedback(settingsFeedback, tr('fbPasteLink'), 'error');
     return;
   }
   const { cleanUrl, removedParams, changed } = stripTrackingParams(raw);
   if (!cleanUrl) {
-    setFeedback(settingsFeedback, 'Geçerli bir URL gir.', 'error');
+    setFeedback(settingsFeedback, tr('fbInvalidUrl'), 'error');
     return;
   }
   lastCleanedLink = cleanUrl;
+  lastCleanResultState = { changed, removedParams };
   cleanLinkOutput.textContent = cleanUrl;
   cleanLinkOutput.title = cleanUrl;
   cleanLinkResult.hidden = false;
-  removedParamsNote.textContent = changed
-    ? `Kaldırılan: ${removedParams.join(', ')}`
-    : 'Takip kodu bulunamadı';
+  renderRemovedParamsNote();
   setFeedback(
     settingsFeedback,
-    changed ? `${removedParams.length} takip kodu kaldırıldı.` : 'Link zaten temiz.',
+    changed ? tr('fbParamsRemoved', { count: removedParams.length }) : tr('fbLinkAlreadyClean'),
     'success'
   );
 });
@@ -1322,12 +1479,12 @@ resetCountersBtn.addEventListener('click', async () => {
       state.cleanedLinksCount = 0;
       renderRules();
       renderSettingsFeatures();
-      setFeedback(rulesFeedback, 'Sayaçlar sıfırlandı.', 'success');
+      setFeedback(rulesFeedback, tr('fbCountersReset'), 'success');
     } else {
-      setFeedback(rulesFeedback, response?.error || 'Sayaç sıfırlanamadı.', 'error');
+      setFeedback(rulesFeedback, response?.error || tr('fbCountersResetFailed'), 'error');
     }
   } catch {
-    setFeedback(rulesFeedback, 'Arka plan servisine ulaşılamadı.', 'error');
+    setFeedback(rulesFeedback, tr('fbBgUnreachable'), 'error');
   }
 });
 
@@ -1335,9 +1492,9 @@ copyCleanLinkBtn.addEventListener('click', async () => {
   if (!lastCleanedLink) return;
   try {
     await navigator.clipboard.writeText(lastCleanedLink);
-    setFeedback(settingsFeedback, 'Temiz link panoya kopyalandı.', 'success');
+    setFeedback(settingsFeedback, tr('fbCopied'), 'success');
   } catch {
-    setFeedback(settingsFeedback, 'Kopyalanamadı, elle kopyalayabilirsin.', 'error');
+    setFeedback(settingsFeedback, tr('fbCopyFailed'), 'error');
   }
 });
 
@@ -1401,6 +1558,26 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     state.cleanedLinksCount = changes.cleanedLinksCount.newValue;
     shouldRender = true;
   }
+  if (changes.disabledRules) {
+    state.disabledRules = Array.isArray(changes.disabledRules.newValue)
+      ? [...new Set(changes.disabledRules.newValue.filter((r) => typeof r === 'string'))]
+      : [];
+    shouldRender = true;
+  }
+  if (changes.ruleExpiries) {
+    state.ruleExpiries =
+      changes.ruleExpiries.newValue &&
+      typeof changes.ruleExpiries.newValue === 'object' &&
+      !Array.isArray(changes.ruleExpiries.newValue)
+        ? changes.ruleExpiries.newValue
+        : {};
+    shouldRender = true;
+  }
+  if (changes.language) {
+    state.language = changes.language.newValue === 'en' ? 'en' : 'tr';
+    applyLanguage();
+    shouldRender = true;
+  }
   if (changes.pin) {
     refreshPinStatus();
   }
@@ -1416,7 +1593,15 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 (async () => {
   lockNowBtn.replaceChildren(createLockIcon(14));
   pinLockIcon.replaceChildren(createLockIcon(20));
-  chrome.storage.local.get({ theme: 'dark' }).then(({ theme }) => applyTheme(theme));
+  try {
+    const prefs = await chrome.storage.local.get({ theme: 'dark', language: 'tr' });
+    state.language = prefs.language === 'en' ? 'en' : 'tr';
+    applyTheme(prefs.theme);
+    applyLanguage();
+  } catch {
+    applyTheme('dark');
+    applyLanguage();
+  }
   await refreshPinStatus();
   if (!(pinStatus.enabled && !pinStatus.unlocked)) {
     await Promise.all([loadState(), loadActiveTab(), refreshPermissionsStatus()]);

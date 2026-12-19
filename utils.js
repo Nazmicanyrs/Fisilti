@@ -21,7 +21,10 @@ export const DEFAULT_STATE = {
   },
   hiddenSearchEngines: [],
   cleanLinksEnabled: false,
-  cleanedLinksCount: 0
+  cleanedLinksCount: 0,
+  disabledRules: [],
+  ruleExpiries: {},
+  language: 'tr'
 };
 
 export const PRESETS = [
@@ -710,6 +713,86 @@ export function hasTrackingParams(urlString) {
     if (isTrackingParam(key)) return true;
   }
   return false;
+}
+
+export function computeRuleExpiry(duration, now = Date.now()) {
+  if (!duration || duration === 'permanent') return 0;
+  if (duration === 'today') {
+    const end = new Date(now);
+    end.setHours(23, 59, 59, 999);
+    return end.getTime();
+  }
+  if (duration === '3d') {
+    return now + 3 * 24 * 60 * 60 * 1000;
+  }
+  if (duration === '7d') {
+    return now + 7 * 24 * 60 * 60 * 1000;
+  }
+  return 0;
+}
+
+export function getActiveRules(rules, disabledRules = [], ruleExpiries = {}, now = Date.now()) {
+  if (!Array.isArray(rules) || rules.length === 0) return [];
+  const disabledSet = new Set(Array.isArray(disabledRules) ? disabledRules : []);
+  const expiries =
+    ruleExpiries && typeof ruleExpiries === 'object' ? ruleExpiries : {};
+
+  return rules.filter((rule) => {
+    if (typeof rule !== 'string' || !rule.trim()) return false;
+    if (disabledSet.has(rule)) return false;
+    const exp = expiries[rule];
+    if (Number.isFinite(exp) && exp > 0 && now >= exp) return false;
+    return true;
+  });
+}
+
+export function pruneExpiredRules(rules, ruleExpiries = {}, disabledRules = [], now = Date.now()) {
+  const safeRules = Array.isArray(rules) ? rules : [];
+  const safeDisabled = Array.isArray(disabledRules) ? disabledRules : [];
+  const safeExpiries =
+    ruleExpiries && typeof ruleExpiries === 'object' ? ruleExpiries : {};
+
+  const removed = [];
+  const nextRules = [];
+  const nextExpiries = {};
+
+  for (const rule of safeRules) {
+    const exp = safeExpiries[rule];
+    if (Number.isFinite(exp) && exp > 0 && now >= exp) {
+      removed.push(rule);
+      continue;
+    }
+    nextRules.push(rule);
+    if (Number.isFinite(exp) && exp > 0) {
+      nextExpiries[rule] = exp;
+    }
+  }
+
+  const nextRuleSet = new Set(nextRules);
+  const nextDisabled = safeDisabled.filter((rule) => nextRuleSet.has(rule));
+
+  return {
+    rules: nextRules,
+    ruleExpiries: nextExpiries,
+    disabledRules: nextDisabled,
+    removed
+  };
+}
+
+export function formatExpiryRemaining(expiresAt, lang = 'tr', now = Date.now()) {
+  if (!Number.isFinite(expiresAt) || expiresAt <= now) {
+    return lang === 'en' ? 'Expired' : 'Süresi doldu';
+  }
+  const diffMin = Math.max(1, Math.ceil((expiresAt - now) / 60000));
+  if (diffMin < 60) {
+    return lang === 'en' ? `${diffMin}m` : `${diffMin} dk`;
+  }
+  const diffHours = Math.ceil(diffMin / 60);
+  if (diffHours < 24) {
+    return lang === 'en' ? `${diffHours}h` : `${diffHours} sa`;
+  }
+  const diffDays = Math.ceil(diffHours / 24);
+  return lang === 'en' ? `${diffDays}d` : `${diffDays} gün`;
 }
 
 export function formatActiveTabHost(urlString) {

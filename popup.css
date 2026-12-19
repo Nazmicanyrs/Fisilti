@@ -1249,6 +1249,87 @@ kbd {
   cursor: not-allowed;
 }
 
+/* v2.2 Duration Select, Per-Rule Toggle & Expiry Pill */
+.duration-select {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 500;
+  outline: none;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.15s;
+}
+
+.duration-select:focus {
+  border-color: var(--accent);
+}
+
+.rule-item.disabled {
+  opacity: 0.56;
+}
+
+.rule-item.disabled .rule-text {
+  text-decoration: line-through;
+}
+
+.expiry-pill {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: var(--status-paused-bg);
+  color: var(--status-paused-text);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.switch-xs {
+  position: relative;
+  display: inline-block;
+  width: 28px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.switch-xs input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.switch-xs .slider {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  background: var(--switch-off);
+  border-radius: 999px;
+  transition: background 0.18s;
+}
+
+.switch-xs .slider::before {
+  content: "";
+  position: absolute;
+  height: 12px;
+  width: 12px;
+  left: 2px;
+  top: 2px;
+  background: #fff;
+  border-radius: 50%;
+  transition: transform 0.18s;
+}
+
+.switch-xs input:checked + .slider {
+  background: var(--accent);
+}
+
+.switch-xs input:checked + .slider::before {
+  transform: translateX(12px);
+}
+
 /* v2.1 Search Engine Hider & Link Cleaner */
 .engine-chips {
   margin-top: 2px;
