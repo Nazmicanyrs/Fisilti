@@ -2,7 +2,7 @@
 
 ![Manifest V3](https://img.shields.io/badge/Manifest-V3-fb542b?style=flat-square)
 ![Browser](https://img.shields.io/badge/Brave%20%7C%20Chrome-uyumlu-1a1d24?style=flat-square)
-![Version](https://img.shields.io/badge/Version-2.0.0-22c55e?style=flat-square)
+![Version](https://img.shields.io/badge/Version-2.1.0-22c55e?style=flat-square)
 ![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-3b82f6?style=flat-square)
 
 **Fisilti**, seçtiğin sitelerin, profillerin ve belirli URL sorgularının **Brave** ve **Google Chrome** tarayıcı geçmişinde görünmesini gerçek zamanlı olarak engelleyen hafif bir tarayıcı eklentisidir. Çerezlerine ve oturumlarına dokunmaz — hesapların açık kalır, yalnızca seçtiğin izler sessizce geçmişten kaldırılır.
@@ -11,7 +11,7 @@
 
 ---
 
-## Özellikler (v2.0.0)
+## Özellikler (v2.1.0)
 
 - **Gerçek zamanlı temizleme:** `history.onVisited` ile yeni ziyaretleri anında siler; YouTube, X ve Instagram gibi SPA sitelerde sayfa içi geçişleri de yakalar.
 - **Hassas kural eşleşmesi:**
@@ -24,6 +24,8 @@
 - **Popup PIN kilidi:** Tuzlu `PBKDF2-SHA256` (100.000 iterasyon) doğrulamasıyla 4–6 haneli PIN koruması; kilit açma durumu yalnızca `chrome.storage.session` içinde tutulur.
 - **Zamanlanmış kurallar (`Aktif Saatler`):** Başlangıç/bitiş saati ve gün seçimiyle çalışır; gece yarısını aşan aralıkları (`22:00–07:00`) destekler.
 - **Otomatik Gizli Pencere yönlendirmesi:** Eşleşen siteler normal sekmeden kapatılıp açık gizli pencereye (veya yeni gizli pencereye) yönlendirilir.
+- **Arama Motoru Gizleyici:** `Google Arama`, `Brave Search`, `Bing`, `DuckDuckGo`, `Yandex`, `Yahoo` ve `YouTube Arama` seçilerek ilgili aramalar geçmişten gizlenir (`Gmail`, `Drive`, `Docs`, `Gemini` gibi alt servisler etkilenmez).
+- **Sessiz Link Arındırıcı:** `utm_*`, `fbclid`, `gclid`, `igsh`, `si` vb. takip kodlu ziyaretleri geçmişten temizler; dahili araçla linkleri yapıştırıp tek tıkla temizlenmiş halini kopyalamanı sağlar.
 - **Geçici duraklatma & klavye kısayolları:**
   - `Alt+Shift+S` — Korumayı 15 dk duraklat / devam ettir
   - `Alt+Shift+X` — Eşleşen mevcut geçmişi hemen temizle

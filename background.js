@@ -4,6 +4,8 @@ import {
   SESSION_UNLOCK_KEY,
   MAX_LOG_ENTRIES,
   findMatchingRule,
+  findMatchingSearchEngine,
+  hasTrackingParams,
   maskUrl,
   isActiveProtection,
   isOutsideSchedule,
@@ -83,7 +85,14 @@ function normalizeState(stored = {}) {
     downloadsCleanEnabled: Boolean(stored.downloadsCleanEnabled),
     incognitoRedirectEnabled: Boolean(stored.incognitoRedirectEnabled),
     schedule: normalizeSchedule(stored.schedule),
-    pin: normalizePin(stored.pin)
+    pin: normalizePin(stored.pin),
+    hiddenSearchEngines: Array.isArray(stored.hiddenSearchEngines)
+      ? [...new Set(stored.hiddenSearchEngines.filter((id) => typeof id === 'string'))]
+      : [],
+    cleanLinksEnabled: Boolean(stored.cleanLinksEnabled),
+    cleanedLinksCount: Number.isFinite(stored.cleanedLinksCount)
+      ? stored.cleanedLinksCount
+      : 0
   };
 }
 
@@ -262,16 +271,60 @@ function appendLogEntries(newEntries) {
   return logWriteQueue;
 }
 
-function recordRealtimeDeletion(url, matchedRule) {
+function matchHistoryTarget(url, state) {
+  const matchedRule = findMatchingRule(url, state.rules);
+  if (matchedRule) {
+    return { kind: 'rule', rule: matchedRule };
+  }
+  const matchedEngine = findMatchingSearchEngine(url, state.hiddenSearchEngines);
+  if (matchedEngine) {
+    return { kind: 'search', rule: matchedEngine.label };
+  }
+  if (state.cleanLinksEnabled && hasTrackingParams(url)) {
+    return { kind: 'cleanlink', rule: 'Link Arındırıcı' };
+  }
+  return null;
+}
+
+function incrementCleanedLinksCount(delta = 1) {
+  if (delta <= 0) return stateWriteQueue;
+  stateWriteQueue = stateWriteQueue
+    .then(async () => {
+      const state = await getState();
+      const nextCleanedLinksCount = (state.cleanedLinksCount || 0) + delta;
+      cachedState = { ...state, cleanedLinksCount: nextCleanedLinksCount };
+      await chrome.storage.local.set({
+        cleanedLinksCount: nextCleanedLinksCount
+      });
+    })
+    .catch(() => {});
+  return stateWriteQueue;
+}
+
+function recordRealtimeDeletion(url, matchedRule, kind = 'rule') {
   const now = Date.now();
-  if (isDuplicateEvent(url, now)) return;
+  const dedupeKey = kind === 'cleanlink' ? `cleanlink:${url}` : url;
+  if (isDuplicateEvent(dedupeKey, now)) return;
+
+  if (kind === 'cleanlink') {
+    incrementCleanedLinksCount(1);
+    appendLogEntries([
+      {
+        url,
+        masked: `Link: ${maskUrl(url)}`,
+        rule: matchedRule,
+        ts: now
+      }
+    ]);
+    return;
+  }
 
   scheduleCountIncrement(matchedRule, 1);
 
   appendLogEntries([
     {
       url,
-      masked: maskUrl(url),
+      masked: kind === 'search' ? `Arama: ${maskUrl(url)}` : maskUrl(url),
       rule: matchedRule,
       ts: now
     }
@@ -284,14 +337,14 @@ async function tryDeleteUrl(url, shouldRecord = true) {
   const state = await getState();
   if (!isActiveProtection(state)) return false;
 
-  const matchedRule = findMatchingRule(url, state.rules);
-  if (!matchedRule) return false;
+  const target = matchHistoryTarget(url, state);
+  if (!target) return false;
 
   if (shouldRecord) {
     const visits = await chrome.history.getVisits({ url });
     await chrome.history.deleteUrl({ url });
     if (visits.length > 0) {
-      recordRealtimeDeletion(url, matchedRule);
+      recordRealtimeDeletion(url, target.rule, target.kind);
       return true;
     }
     return false;
@@ -307,11 +360,11 @@ chrome.history.onVisited.addListener(async (historyItem) => {
   const state = await getState();
   if (!isActiveProtection(state)) return;
 
-  const matchedRule = findMatchingRule(historyItem.url, state.rules);
-  if (!matchedRule) return;
+  const target = matchHistoryTarget(historyItem.url, state);
+  if (!target) return;
 
   await chrome.history.deleteUrl({ url: historyItem.url });
-  recordRealtimeDeletion(historyItem.url, matchedRule);
+  recordRealtimeDeletion(historyItem.url, target.rule, target.kind);
 });
 
 // 2. YouTube, X, Instagram gibi SPA sitelerde URL değişimlerini (pushState) yakala.
@@ -578,6 +631,17 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   if (changes.pin) {
     next.pin = normalizePin(changes.pin.newValue);
   }
+  if (changes.hiddenSearchEngines && Array.isArray(changes.hiddenSearchEngines.newValue)) {
+    next.hiddenSearchEngines = [
+      ...new Set(changes.hiddenSearchEngines.newValue.filter((id) => typeof id === 'string'))
+    ];
+  }
+  if (changes.cleanLinksEnabled) {
+    next.cleanLinksEnabled = Boolean(changes.cleanLinksEnabled.newValue);
+  }
+  if (changes.cleanedLinksCount && Number.isFinite(changes.cleanedLinksCount.newValue)) {
+    next.cleanedLinksCount = changes.cleanedLinksCount.newValue;
+  }
   cachedState = next;
   updateBadge(next);
 });
@@ -621,7 +685,11 @@ chrome.runtime.onStartup.addListener(async () => {
 // --- Popup'tan gelen "Mevcut Geçmişi Temizle" isteğini işle ---
 async function cleanExistingHistory() {
   const state = await getState();
-  if (state.rules.length === 0) {
+  if (
+    state.rules.length === 0 &&
+    state.hiddenSearchEngines.length === 0 &&
+    !state.cleanLinksEnabled
+  ) {
     return { ok: true, deleted: 0 };
   }
 
@@ -634,9 +702,9 @@ async function cleanExistingHistory() {
   const targets = [];
   for (const item of items) {
     if (!item.url) continue;
-    const matchedRule = findMatchingRule(item.url, state.rules);
-    if (matchedRule) {
-      targets.push({ url: item.url, rule: matchedRule });
+    const matched = matchHistoryTarget(item.url, state);
+    if (matched) {
+      targets.push({ url: item.url, rule: matched.rule, kind: matched.kind });
     }
   }
 

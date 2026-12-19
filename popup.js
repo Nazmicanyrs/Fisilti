@@ -3,10 +3,12 @@ import {
   PRESETS,
   PRESET_CATEGORIES,
   ALIAS_GROUPS,
+  SEARCH_ENGINES,
   formatActiveTabHost,
   normalizeRule,
   parseRule,
   expandWithAliases,
+  stripTrackingParams,
   isWithinSchedule,
   isOutsideSchedule,
   isActiveProtection
@@ -66,6 +68,16 @@ const pauseStatePill = document.getElementById('pauseStatePill');
 const pause15Btn = document.getElementById('pause15Btn');
 const pause60Btn = document.getElementById('pause60Btn');
 const resumeBtn = document.getElementById('resumeBtn');
+const searchEnginePill = document.getElementById('searchEnginePill');
+const searchEngineChips = document.getElementById('searchEngineChips');
+const cleanLinksToggle = document.getElementById('cleanLinksToggle');
+const linkCleanerInput = document.getElementById('linkCleanerInput');
+const cleanLinkBtn = document.getElementById('cleanLinkBtn');
+const cleanLinkResult = document.getElementById('cleanLinkResult');
+const cleanLinkOutput = document.getElementById('cleanLinkOutput');
+const copyCleanLinkBtn = document.getElementById('copyCleanLinkBtn');
+const cleanedLinksCounter = document.getElementById('cleanedLinksCounter');
+const removedParamsNote = document.getElementById('removedParamsNote');
 const downloadsToggle = document.getElementById('downloadsToggle');
 const incognitoToggle = document.getElementById('incognitoToggle');
 const incognitoWarning = document.getElementById('incognitoWarning');
@@ -147,7 +159,12 @@ function normalizeState(raw) {
     logEnabled: Boolean(raw.logEnabled),
     downloadsCleanEnabled: Boolean(raw.downloadsCleanEnabled),
     incognitoRedirectEnabled: Boolean(raw.incognitoRedirectEnabled),
-    schedule: normalizeSchedule(raw.schedule)
+    schedule: normalizeSchedule(raw.schedule),
+    hiddenSearchEngines: Array.isArray(raw.hiddenSearchEngines)
+      ? [...new Set(raw.hiddenSearchEngines.filter((id) => typeof id === 'string'))]
+      : [],
+    cleanLinksEnabled: Boolean(raw.cleanLinksEnabled),
+    cleanedLinksCount: Number.isFinite(raw.cleanedLinksCount) ? raw.cleanedLinksCount : 0
   };
 }
 
@@ -410,7 +427,48 @@ function renderPinLockState() {
   }
 }
 
+function renderSearchEngines() {
+  const selected = state.hiddenSearchEngines || [];
+  searchEnginePill.textContent =
+    selected.length > 0 ? `${selected.length} aktif` : '0 seçili';
+  searchEnginePill.className =
+    selected.length > 0 ? 'status-pill' : 'status-pill off';
+
+  searchEngineChips.innerHTML = '';
+  for (const engine of SEARCH_ENGINES) {
+    const active = selected.includes(engine.id);
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = active ? 'chip added' : 'chip';
+    chip.textContent = active ? `✓ ${engine.label}` : `+ ${engine.label}`;
+    chip.title = active
+      ? `${engine.label} gizlemesini kaldır`
+      : `${engine.label} aramalarını geçmişten gizle`;
+    chip.addEventListener('click', () => toggleSearchEngine(engine.id));
+    searchEngineChips.appendChild(chip);
+  }
+}
+
+async function toggleSearchEngine(engineId) {
+  const current = new Set(state.hiddenSearchEngines || []);
+  if (current.has(engineId)) {
+    current.delete(engineId);
+  } else {
+    current.add(engineId);
+  }
+  const next = [...current];
+  state.hiddenSearchEngines = next;
+  await chrome.storage.local.set({ hiddenSearchEngines: next });
+  renderSearchEngines();
+  renderRules();
+}
+
 function renderSettingsFeatures() {
+  // Search engines & link cleaner
+  renderSearchEngines();
+  cleanLinksToggle.checked = Boolean(state.cleanLinksEnabled);
+  cleanedLinksCounter.textContent = `${state.cleanedLinksCount || 0} link temizlendi`;
+
   // Downloads toggle reflects both preference and granted permission
   downloadsToggle.checked = Boolean(
     state.downloadsCleanEnabled && downloadsPermissionGranted
@@ -610,9 +668,14 @@ function renderRules() {
   cleanedCounter.textContent = `${state.cleanedCount} silindi`;
   ruleList.innerHTML = '';
 
+  const hasAnyCleaner =
+    state.rules.length > 0 ||
+    (state.hiddenSearchEngines?.length || 0) > 0 ||
+    Boolean(state.cleanLinksEnabled);
+
   if (state.rules.length === 0) {
     rulesEmptyState.style.display = 'block';
-    cleanNowBtn.disabled = true;
+    cleanNowBtn.disabled = !hasAnyCleaner;
     return;
   }
 
@@ -831,7 +894,7 @@ async function pauseFor(minutes) {
 function exportRulesJson() {
   const payload = {
     app: 'Fisilti',
-    version: '1.5.0',
+    version: '2.1.0',
     exportedAt: new Date().toISOString(),
     rules: state.rules
   };
@@ -1209,6 +1272,55 @@ importFileInput.addEventListener('change', () => {
   importRulesJson(importFileInput.files?.[0]);
 });
 
+let lastCleanedLink = '';
+
+cleanLinksToggle.addEventListener('change', async () => {
+  const next = cleanLinksToggle.checked;
+  state.cleanLinksEnabled = next;
+  await chrome.storage.local.set({ cleanLinksEnabled: next });
+  renderRules();
+  setFeedback(
+    settingsFeedback,
+    next ? 'Sessiz Link Arındırıcı aktif.' : 'Sessiz Link Arındırıcı kapalı.',
+    next ? 'success' : ''
+  );
+});
+
+cleanLinkBtn.addEventListener('click', () => {
+  const raw = linkCleanerInput.value.trim();
+  if (!raw) {
+    setFeedback(settingsFeedback, 'Temizlenecek bir link yapıştır.', 'error');
+    return;
+  }
+  const { cleanUrl, removedParams, changed } = stripTrackingParams(raw);
+  if (!cleanUrl) {
+    setFeedback(settingsFeedback, 'Geçerli bir URL gir.', 'error');
+    return;
+  }
+  lastCleanedLink = cleanUrl;
+  cleanLinkOutput.textContent = cleanUrl;
+  cleanLinkOutput.title = cleanUrl;
+  cleanLinkResult.hidden = false;
+  removedParamsNote.textContent = changed
+    ? `Kaldırılan: ${removedParams.join(', ')}`
+    : 'Takip kodu bulunamadı';
+  setFeedback(
+    settingsFeedback,
+    changed ? `${removedParams.length} takip kodu kaldırıldı.` : 'Link zaten temiz.',
+    'success'
+  );
+});
+
+copyCleanLinkBtn.addEventListener('click', async () => {
+  if (!lastCleanedLink) return;
+  try {
+    await navigator.clipboard.writeText(lastCleanedLink);
+    setFeedback(settingsFeedback, 'Temiz link panoya kopyalandı.', 'success');
+  } catch {
+    setFeedback(settingsFeedback, 'Kopyalanamadı, elle kopyalayabilirsin.', 'error');
+  }
+});
+
 // Keep synced across windows / background updates
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== 'local') return;
@@ -1253,6 +1365,20 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   }
   if (changes.schedule) {
     state.schedule = normalizeSchedule(changes.schedule.newValue);
+    shouldRender = true;
+  }
+  if (changes.hiddenSearchEngines) {
+    state.hiddenSearchEngines = Array.isArray(changes.hiddenSearchEngines.newValue)
+      ? [...new Set(changes.hiddenSearchEngines.newValue.filter((id) => typeof id === 'string'))]
+      : [];
+    shouldRender = true;
+  }
+  if (changes.cleanLinksEnabled) {
+    state.cleanLinksEnabled = Boolean(changes.cleanLinksEnabled.newValue);
+    shouldRender = true;
+  }
+  if (changes.cleanedLinksCount && Number.isFinite(changes.cleanedLinksCount.newValue)) {
+    state.cleanedLinksCount = changes.cleanedLinksCount.newValue;
     shouldRender = true;
   }
   if (changes.pin) {

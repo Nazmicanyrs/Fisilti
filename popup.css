@@ -1219,3 +1219,37 @@ kbd {
   padding: 2px 6px;
   white-space: nowrap;
 }
+
+/* v2.1 Search Engine Hider & Link Cleaner */
+.engine-chips {
+  margin-top: 2px;
+}
+
+.link-cleaner-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.clean-link-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  padding: 5px 6px;
+}
+
+.clean-link-url {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

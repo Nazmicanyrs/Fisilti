@@ -191,6 +191,47 @@
       </div>
 
       <div class="card">
+        <div class="card-header-line">
+          <span class="card-title">Arama Motoru Gizleyici</span>
+          <span class="status-pill off" id="searchEnginePill">0 seçili</span>
+        </div>
+        <p class="card-note">Seçilen arama motorlarındaki aramalar geçmişte görünmez (Gmail/Drive etkilenmez).</p>
+        <div class="chip-row engine-chips" id="searchEngineChips"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-row">
+          <div>
+            <div class="card-title">Sessiz Link Arındırıcı</div>
+            <p class="card-note">Takip kodlu (utm_, fbclid, gclid, igsh...) bağlantıları geçmişten siler.</p>
+          </div>
+          <label class="switch switch-sm" title="Takip kodlu linkleri geçmişten temizle">
+            <input type="checkbox" id="cleanLinksToggle" aria-label="Sessiz Link Arındırıcıyı aç veya kapat">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="link-cleaner-box">
+          <div class="input-row">
+            <input
+              type="text"
+              id="linkCleanerInput"
+              placeholder="Takip kodlu linki yapıştır..."
+              aria-label="Temizlenecek link"
+            >
+            <button type="button" class="btn btn-secondary btn-sm" id="cleanLinkBtn">Arındır</button>
+          </div>
+          <div class="clean-link-result" id="cleanLinkResult" hidden>
+            <span class="clean-link-url" id="cleanLinkOutput"></span>
+            <button type="button" class="btn btn-primary btn-sm" id="copyCleanLinkBtn">Kopyala</button>
+          </div>
+          <div class="card-header-line">
+            <span class="counter" id="cleanedLinksCounter">0 link temizlendi</span>
+            <span class="counter" id="removedParamsNote"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
         <div class="card-row">
           <div>
             <div class="card-title">İndirme Geçmişi</div>

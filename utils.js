@@ -18,7 +18,10 @@ export const DEFAULT_STATE = {
     hash: '',
     salt: '',
     iterations: 100000
-  }
+  },
+  hiddenSearchEngines: [],
+  cleanLinksEnabled: false,
+  cleanedLinksCount: 0
 };
 
 export const PRESETS = [
@@ -508,6 +511,205 @@ export async function verifyPin(pinCode, pinRecord) {
   } catch {
     return false;
   }
+}
+
+export const SEARCH_ENGINES = [
+  {
+    id: 'google',
+    label: 'Google Arama',
+    matchHosts: ['google.com', 'google.com.tr'],
+    excludePrefixes: [
+      'mail.',
+      'drive.',
+      'docs.',
+      'calendar.',
+      'meet.',
+      'maps.',
+      'play.',
+      'photos.',
+      'accounts.',
+      'translate.',
+      'gemini.',
+      'youtube.',
+      'studio.',
+      'music.'
+    ],
+    paths: ['/', '/search', '/webhp', '/url', '/imgres', '/imghp']
+  },
+  {
+    id: 'brave',
+    label: 'Brave Search',
+    matchHosts: ['search.brave.com']
+  },
+  {
+    id: 'bing',
+    label: 'Bing',
+    matchHosts: ['bing.com']
+  },
+  {
+    id: 'duckduckgo',
+    label: 'DuckDuckGo',
+    matchHosts: ['duckduckgo.com']
+  },
+  {
+    id: 'yandex',
+    label: 'Yandex',
+    matchHosts: ['yandex.com', 'yandex.com.tr', 'ya.ru']
+  },
+  {
+    id: 'yahoo',
+    label: 'Yahoo',
+    matchHosts: ['search.yahoo.com']
+  },
+  {
+    id: 'youtube_search',
+    label: 'YouTube Arama',
+    matchHosts: ['youtube.com'],
+    paths: ['/results']
+  }
+];
+
+const TRACKING_PARAM_EXACT = new Set([
+  'fbclid',
+  'gclid',
+  'dclid',
+  'gbraid',
+  'wbraid',
+  'msclkid',
+  'igsh',
+  'igshid',
+  'si',
+  'mc_cid',
+  'mc_eid',
+  'ref_src',
+  'ref_url',
+  'spm',
+  'yclid',
+  '_ga',
+  '_gl',
+  'twclid',
+  'ttclid',
+  'li_fat_id',
+  'scid',
+  's_kwcid'
+]);
+
+function isTrackingParam(key) {
+  const lower = String(key || '').toLowerCase();
+  return lower.startsWith('utm_') || TRACKING_PARAM_EXACT.has(lower);
+}
+
+/**
+ * Verilen URL seçili arama motorlarından biriyle eşleşiyorsa motor bilgisini döner.
+ * Google için mail/drive/docs/gemini gibi alt servisleri hariç tutar.
+ */
+export function findMatchingSearchEngine(urlString, engineIds) {
+  if (!urlString || !Array.isArray(engineIds) || engineIds.length === 0) {
+    return null;
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(urlString);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return null;
+  }
+
+  const rawHost = parsed.hostname.toLowerCase();
+  const host = stripLeadingWww(rawHost);
+  const path = (parsed.pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
+
+  for (const engine of SEARCH_ENGINES) {
+    if (!engineIds.includes(engine.id)) continue;
+
+    if (
+      Array.isArray(engine.excludePrefixes) &&
+      engine.excludePrefixes.some((prefix) => rawHost.startsWith(prefix))
+    ) {
+      continue;
+    }
+
+    const hostMatched = engine.matchHosts.some(
+      (target) => host === target || host.endsWith(`.${target}`)
+    );
+    if (!hostMatched) continue;
+
+    if (Array.isArray(engine.paths) && engine.paths.length > 0) {
+      const pathMatched = engine.paths.some(
+        (allowed) => path === allowed || (allowed !== '/' && path.startsWith(`${allowed}/`))
+      );
+      if (!pathMatched) continue;
+    }
+
+    return engine;
+  }
+
+  return null;
+}
+
+/**
+ * URL'deki takip parametrelerini (utm_*, fbclid, gclid, igsh, si vb.) temizler.
+ */
+export function stripTrackingParams(urlString) {
+  if (typeof urlString !== 'string' || !urlString.trim()) {
+    return { cleanUrl: '', removedParams: [], changed: false };
+  }
+
+  let raw = urlString.trim();
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) {
+    raw = `https://${raw}`;
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return { cleanUrl: urlString.trim(), removedParams: [], changed: false };
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { cleanUrl: urlString.trim(), removedParams: [], changed: false };
+  }
+
+  const removedParams = [];
+  const keysToDelete = [];
+  for (const key of parsed.searchParams.keys()) {
+    if (isTrackingParam(key)) {
+      keysToDelete.push(key);
+    }
+  }
+
+  for (const key of keysToDelete) {
+    if (!removedParams.includes(key)) {
+      removedParams.push(key);
+    }
+    parsed.searchParams.delete(key);
+  }
+
+  return {
+    cleanUrl: parsed.toString(),
+    removedParams,
+    changed: removedParams.length > 0
+  };
+}
+
+export function hasTrackingParams(urlString) {
+  if (!urlString) return false;
+  let parsed;
+  try {
+    parsed = new URL(urlString);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  for (const key of parsed.searchParams.keys()) {
+    if (isTrackingParam(key)) return true;
+  }
+  return false;
 }
 
 export function formatActiveTabHost(urlString) {
