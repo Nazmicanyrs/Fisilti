@@ -6,6 +6,7 @@ import {
   findMatchingRule,
   findMatchingSearchEngine,
   hasTrackingParams,
+  stripTrackingParams,
   maskUrl,
   isActiveProtection,
   isOutsideSchedule,
@@ -311,7 +312,7 @@ function recordRealtimeDeletion(url, matchedRule, kind = 'rule') {
     appendLogEntries([
       {
         url,
-        masked: `Link: ${maskUrl(url)}`,
+        masked: `Arındırıldı: ${maskUrl(url)}`,
         rule: matchedRule,
         ts: now
       }
@@ -331,6 +332,18 @@ function recordRealtimeDeletion(url, matchedRule, kind = 'rule') {
   ]);
 }
 
+async function applyHistoryTarget(url, target) {
+  if (target.kind === 'cleanlink') {
+    const { cleanUrl, changed } = stripTrackingParams(url);
+    if (!changed || !cleanUrl || cleanUrl === url) return;
+    await chrome.history.deleteUrl({ url });
+    // Site geçmişten tamamen kaybolmasın: sadece takip kodsuz temiz halini koru.
+    await chrome.history.addUrl({ url: cleanUrl }).catch(() => {});
+    return;
+  }
+  await chrome.history.deleteUrl({ url });
+}
+
 // --- Silme iş mantığı ---
 async function tryDeleteUrl(url, shouldRecord = true) {
   if (!url) return false;
@@ -342,7 +355,7 @@ async function tryDeleteUrl(url, shouldRecord = true) {
 
   if (shouldRecord) {
     const visits = await chrome.history.getVisits({ url });
-    await chrome.history.deleteUrl({ url });
+    await applyHistoryTarget(url, target);
     if (visits.length > 0) {
       recordRealtimeDeletion(url, target.rule, target.kind);
       return true;
@@ -350,11 +363,11 @@ async function tryDeleteUrl(url, shouldRecord = true) {
     return false;
   }
 
-  await chrome.history.deleteUrl({ url });
+  await applyHistoryTarget(url, target);
   return true;
 }
 
-// 1. Bir URL geçmişe yazıldığı anda sil.
+// 1. Bir URL geçmişe yazıldığı anda sil (cleanlink için takip kodsuz temiz halini koru).
 chrome.history.onVisited.addListener(async (historyItem) => {
   if (!historyItem || !historyItem.url) return;
   const state = await getState();
@@ -363,7 +376,7 @@ chrome.history.onVisited.addListener(async (historyItem) => {
   const target = matchHistoryTarget(historyItem.url, state);
   if (!target) return;
 
-  await chrome.history.deleteUrl({ url: historyItem.url });
+  await applyHistoryTarget(historyItem.url, target);
   recordRealtimeDeletion(historyItem.url, target.rule, target.kind);
 });
 
@@ -683,13 +696,14 @@ chrome.runtime.onStartup.addListener(async () => {
 });
 
 // --- Popup'tan gelen "Mevcut Geçmişi Temizle" isteğini işle ---
+// YALNIZCA kullanıcının "Kurallar" listesinde tanımladığı filtrelere uyan kayıtları siler.
 async function cleanExistingHistory() {
   const state = await getState();
-  if (
-    state.rules.length === 0 &&
-    state.hiddenSearchEngines.length === 0 &&
-    !state.cleanLinksEnabled
-  ) {
+  const activeRules = Array.isArray(state.rules)
+    ? state.rules.filter((rule) => typeof rule === 'string' && rule.trim().length > 0)
+    : [];
+
+  if (activeRules.length === 0) {
     return { ok: true, deleted: 0 };
   }
 
@@ -702,9 +716,9 @@ async function cleanExistingHistory() {
   const targets = [];
   for (const item of items) {
     if (!item.url) continue;
-    const matched = matchHistoryTarget(item.url, state);
-    if (matched) {
-      targets.push({ url: item.url, rule: matched.rule, kind: matched.kind });
+    const matchedRule = findMatchingRule(item.url, activeRules);
+    if (matchedRule) {
+      targets.push({ url: item.url, rule: matchedRule, kind: 'rule' });
     }
   }
 
@@ -795,6 +809,37 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       .then((result) => sendResponse(result))
       .catch((err) =>
         sendResponse({ ok: false, error: err?.message || 'Duraklatma hatası' })
+      );
+    return true;
+  }
+
+  if (message.type === 'RESET_COUNTERS') {
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    pendingCountDelta = 0;
+    pendingRuleDeltas = {};
+    stateWriteQueue = stateWriteQueue
+      .then(async () => {
+        const state = await getState();
+        cachedState = {
+          ...state,
+          cleanedCount: 0,
+          ruleCounts: {},
+          cleanedLinksCount: 0
+        };
+        await chrome.storage.local.set({
+          cleanedCount: 0,
+          ruleCounts: {},
+          cleanedLinksCount: 0
+        });
+      })
+      .catch(() => {});
+    stateWriteQueue
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) =>
+        sendResponse({ ok: false, error: err?.message || 'Sayaç sıfırlanamadı' })
       );
     return true;
   }

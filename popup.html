@@ -134,7 +134,10 @@
           <button type="button" class="btn btn-clean btn-grow" id="cleanNowBtn">
             Mevcut Geçmişi Temizle
           </button>
-          <span class="total-counter" id="cleanedCounter" title="Toplam silinen kayıt">0 silindi</span>
+          <div class="counter-reset-group">
+            <span class="total-counter" id="cleanedCounter" title="Toplam silinen kayıt">0 silindi</span>
+            <button type="button" class="reset-link-btn" id="resetCountersBtn" title="Tüm sayaçları sıfırla">Sıfırla</button>
+          </div>
         </div>
         <p class="hint">Sadece tarayıcı geçmişi silinir; oturumların açık kalır.</p>
       </footer>
@@ -203,7 +206,7 @@
         <div class="card-row">
           <div>
             <div class="card-title">Sessiz Link Arındırıcı</div>
-            <p class="card-note">Takip kodlu (utm_, fbclid, gclid, igsh...) bağlantıları geçmişten siler.</p>
+            <p class="card-note">Takip kodlarını (utm_, fbclid, gclid, igsh...) siler; temiz bağlantıyı geçmişte korur.</p>
           </div>
           <label class="switch switch-sm" title="Takip kodlu linkleri geçmişten temizle">
             <input type="checkbox" id="cleanLinksToggle" aria-label="Sessiz Link Arındırıcıyı aç veya kapat">

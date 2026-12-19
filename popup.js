@@ -51,6 +51,7 @@ const ruleInput = document.getElementById('ruleInput');
 const rulesFeedback = document.getElementById('rulesFeedback');
 const ruleCount = document.getElementById('ruleCount');
 const cleanedCounter = document.getElementById('cleanedCounter');
+const resetCountersBtn = document.getElementById('resetCountersBtn');
 const ruleList = document.getElementById('ruleList');
 const rulesEmptyState = document.getElementById('rulesEmptyState');
 const cleanNowBtn = document.getElementById('cleanNowBtn');
@@ -666,16 +667,16 @@ function getRuleBadgeMeta(rule) {
 function renderRules() {
   ruleCount.textContent = String(state.rules.length);
   cleanedCounter.textContent = `${state.cleanedCount} silindi`;
+  const hasAnyCount =
+    state.cleanedCount > 0 ||
+    (state.cleanedLinksCount || 0) > 0 ||
+    Object.values(state.ruleCounts || {}).some((v) => v > 0);
+  if (resetCountersBtn) resetCountersBtn.disabled = !hasAnyCount;
   ruleList.innerHTML = '';
-
-  const hasAnyCleaner =
-    state.rules.length > 0 ||
-    (state.hiddenSearchEngines?.length || 0) > 0 ||
-    Boolean(state.cleanLinksEnabled);
 
   if (state.rules.length === 0) {
     rulesEmptyState.style.display = 'block';
-    cleanNowBtn.disabled = !hasAnyCleaner;
+    cleanNowBtn.disabled = true;
     return;
   }
 
@@ -1309,6 +1310,25 @@ cleanLinkBtn.addEventListener('click', () => {
     changed ? `${removedParams.length} takip kodu kaldırıldı.` : 'Link zaten temiz.',
     'success'
   );
+});
+
+resetCountersBtn.addEventListener('click', async () => {
+  resetCountersBtn.disabled = true;
+  try {
+    const response = await chrome.runtime.sendMessage({ type: 'RESET_COUNTERS' });
+    if (response?.ok) {
+      state.cleanedCount = 0;
+      state.ruleCounts = {};
+      state.cleanedLinksCount = 0;
+      renderRules();
+      renderSettingsFeatures();
+      setFeedback(rulesFeedback, 'Sayaçlar sıfırlandı.', 'success');
+    } else {
+      setFeedback(rulesFeedback, response?.error || 'Sayaç sıfırlanamadı.', 'error');
+    }
+  } catch {
+    setFeedback(rulesFeedback, 'Arka plan servisine ulaşılamadı.', 'error');
+  }
 });
 
 copyCleanLinkBtn.addEventListener('click', async () => {

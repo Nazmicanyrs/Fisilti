@@ -1220,6 +1220,35 @@ kbd {
   white-space: nowrap;
 }
 
+.counter-reset-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.reset-link-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.reset-link-btn:hover:not(:disabled) {
+  color: var(--danger);
+  text-decoration: underline;
+}
+
+.reset-link-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 /* v2.1 Search Engine Hider & Link Cleaner */
 .engine-chips {
   margin-top: 2px;
