@@ -1,14 +1,20 @@
 import {
   DEFAULT_STATE,
   SESSION_LOG_KEY,
+  SESSION_UNLOCK_KEY,
   MAX_LOG_ENTRIES,
   findMatchingRule,
   maskUrl,
-  isActiveProtection
+  isActiveProtection,
+  isOutsideSchedule,
+  createPinRecord,
+  verifyPin
 } from './utils.js';
 
 const RESUME_ALARM_NAME = 'resume-protection';
+const SCHEDULE_TICK_ALARM = 'schedule-tick';
 const DEDUPE_TTL_MS = 2000;
+const INCOGNITO_GUARD_TTL_MS = 5000;
 const BULK_LOG_THRESHOLD = 10;
 
 let cachedState = null;
@@ -26,6 +32,38 @@ function normalizeRuleCounts(value) {
   return clean;
 }
 
+function normalizeSchedule(value) {
+  const def = DEFAULT_STATE.schedule;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { ...def, days: [...def.days] };
+  }
+  const days = Array.isArray(value.days)
+    ? [...new Set(value.days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))]
+    : [...def.days];
+  return {
+    enabled: Boolean(value.enabled),
+    start: typeof value.start === 'string' && value.start ? value.start : def.start,
+    end: typeof value.end === 'string' && value.end ? value.end : def.end,
+    days
+  };
+}
+
+function normalizePin(value) {
+  const def = DEFAULT_STATE.pin;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { ...def };
+  }
+  return {
+    enabled: Boolean(value.enabled),
+    hash: typeof value.hash === 'string' ? value.hash : '',
+    salt: typeof value.salt === 'string' ? value.salt : '',
+    iterations:
+      Number.isInteger(value.iterations) && value.iterations > 0
+        ? value.iterations
+        : def.iterations
+  };
+}
+
 function normalizeState(stored = {}) {
   return {
     enabled:
@@ -41,7 +79,11 @@ function normalizeState(stored = {}) {
       Number.isFinite(stored.pausedUntil) && stored.pausedUntil > 0
         ? stored.pausedUntil
         : 0,
-    logEnabled: Boolean(stored.logEnabled)
+    logEnabled: Boolean(stored.logEnabled),
+    downloadsCleanEnabled: Boolean(stored.downloadsCleanEnabled),
+    incognitoRedirectEnabled: Boolean(stored.incognitoRedirectEnabled),
+    schedule: normalizeSchedule(stored.schedule),
+    pin: normalizePin(stored.pin)
   };
 }
 
@@ -71,6 +113,13 @@ async function updateBadge(state) {
     return;
   }
 
+  if (isOutsideSchedule(state, now)) {
+    await chrome.action.setBadgeText({ text: 'ZMN' });
+    await chrome.action.setBadgeBackgroundColor({ color: '#3b82f6' });
+    await chrome.action.setTitle({ title: 'Fisilti (Zaman dışı • Aktif değil)' });
+    return;
+  }
+
   const count = state.rules.length;
   await chrome.action.setBadgeText({ text: count > 0 ? String(count) : '' });
   await chrome.action.setBadgeBackgroundColor({ color: '#fb542b' });
@@ -85,20 +134,39 @@ async function updateBadge(state) {
 // --- Hızlı tekrarlayan olayları tekilleştirme (2 sn TTL) ---
 const recentDeletes = new Map();
 
-function isDuplicateEvent(url, now = Date.now()) {
+function isDuplicateEvent(key, now = Date.now()) {
   if (recentDeletes.size > 200) {
-    for (const [key, ts] of recentDeletes.entries()) {
+    for (const [k, ts] of recentDeletes.entries()) {
       if (now - ts >= DEDUPE_TTL_MS) {
-        recentDeletes.delete(key);
+        recentDeletes.delete(k);
       }
     }
   }
-  const lastTs = recentDeletes.get(url);
+  const lastTs = recentDeletes.get(key);
   if (lastTs !== undefined && now - lastTs < DEDUPE_TTL_MS) {
     return true;
   }
-  recentDeletes.set(url, now);
+  recentDeletes.set(key, now);
   return false;
+}
+
+// --- Gizli pencere yönlendirme döngü koruması (5 sn TTL) ---
+const recentIncognitoRedirects = new Map();
+
+function hasRecentIncognitoRedirect(key, now = Date.now()) {
+  if (recentIncognitoRedirects.size > 100) {
+    for (const [k, ts] of recentIncognitoRedirects.entries()) {
+      if (now - ts >= INCOGNITO_GUARD_TTL_MS) {
+        recentIncognitoRedirects.delete(k);
+      }
+    }
+  }
+  const lastTs = recentIncognitoRedirects.get(key);
+  return lastTs !== undefined && now - lastTs < INCOGNITO_GUARD_TTL_MS;
+}
+
+function markRecentIncognitoRedirect(key, now = Date.now()) {
+  recentIncognitoRedirects.set(key, now);
 }
 
 // --- Sıralı sayaç ve kural sayacı yazma kuyruğu ---
@@ -255,12 +323,170 @@ function handleNavigation(details) {
   setTimeout(() => {
     tryDeleteUrl(url, false);
   }, 300);
+
+  if (typeof details.tabId === 'number' && details.tabId >= 0) {
+    maybeRedirectToIncognito(details.tabId, url);
+  }
 }
 
 chrome.webNavigation.onHistoryStateUpdated.addListener(handleNavigation);
 chrome.webNavigation.onCommitted.addListener(handleNavigation);
 
-// --- Geçici duraklatma (alarms) ---
+// 3. Otomatik gizli pencereye yönlendirme (onBeforeNavigate + onCommitted + onHistoryStateUpdated + tabs.onUpdated)
+async function openUrlInIncognito(url) {
+  const allWindows = await chrome.windows.getAll({ windowTypes: ['normal'] });
+  const existingIncognito = allWindows.find((win) => win.incognito);
+
+  if (existingIncognito && typeof existingIncognito.id === 'number') {
+    await chrome.tabs.create({
+      windowId: existingIncognito.id,
+      url,
+      active: true
+    });
+    await chrome.windows
+      .update(existingIncognito.id, { focused: true })
+      .catch(() => {});
+    return;
+  }
+
+  await chrome.windows.create({ url, incognito: true, focused: true });
+}
+
+async function maybeRedirectToIncognito(tabId, url) {
+  if (typeof tabId !== 'number' || tabId < 0 || !url) return;
+  if (!url.startsWith('http://') && !url.startsWith('https://')) return;
+
+  const guardKey = `${tabId}|${url}`;
+  try {
+    const state = await getState();
+    if (!state.incognitoRedirectEnabled || !isActiveProtection(state)) return;
+
+    const matchedRule = findMatchingRule(url, state.rules);
+    if (!matchedRule) return;
+
+    if (hasRecentIncognitoRedirect(guardKey)) return;
+
+    const allowed = await chrome.extension.isAllowedIncognitoAccess();
+    if (!allowed) return;
+
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab || tab.incognito !== false) return;
+
+    // Kilit anahtarını ancak tüm kontroller geçtikten sonra işaretle.
+    markRecentIncognitoRedirect(guardKey);
+
+    await chrome.history.deleteUrl({ url }).catch(() => {});
+    await openUrlInIncognito(url);
+    await chrome.tabs.remove(tabId).catch(() => {});
+  } catch {
+    recentIncognitoRedirects.delete(guardKey);
+  }
+}
+
+chrome.webNavigation.onBeforeNavigate.addListener((details) => {
+  if (!details || details.frameId !== 0 || details.tabId < 0 || !details.url) {
+    return;
+  }
+  maybeRedirectToIncognito(details.tabId, details.url);
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (tab && tab.incognito) return;
+  if (!changeInfo || !changeInfo.url) return;
+  maybeRedirectToIncognito(tabId, changeInfo.url);
+});
+
+// 4. İsteğe bağlı "downloads" izni ile indirme geçmişi temizliği
+let downloadsListenersRegistered = false;
+
+async function handleDownloadMatch(item) {
+  if (!item || typeof item.id !== 'number') return;
+  const state = await getState();
+  if (!state.downloadsCleanEnabled || !isActiveProtection(state)) return;
+
+  const targetUrl = item.finalUrl || item.url || '';
+  const referrerUrl = item.referrer || '';
+
+  let matchedUrl = '';
+  let matchedRule = findMatchingRule(targetUrl, state.rules);
+  if (matchedRule) {
+    matchedUrl = targetUrl;
+  } else if (referrerUrl) {
+    matchedRule = findMatchingRule(referrerUrl, state.rules);
+    if (matchedRule) matchedUrl = referrerUrl;
+  }
+
+  if (!matchedRule) return;
+
+  try {
+    await chrome.downloads.erase({ id: item.id });
+    const now = Date.now();
+    if (isDuplicateEvent(`download:${item.id}`, now)) return;
+
+    scheduleCountIncrement(matchedRule, 1);
+    appendLogEntries([
+      {
+        url: matchedUrl,
+        masked: `İndirme: ${maskUrl(matchedUrl)}`,
+        rule: matchedRule,
+        ts: now
+      }
+    ]);
+  } catch {
+    // İndirme kaydı zaten silinmiş olabilir.
+  }
+}
+
+function onDownloadCreated(item) {
+  handleDownloadMatch(item);
+}
+
+function onDownloadChanged(delta) {
+  if (!delta || typeof delta.id !== 'number') return;
+  if (!delta.finalUrl && !delta.url && !delta.referrer) return;
+  chrome.downloads.search({ id: delta.id }).then((results) => {
+    if (Array.isArray(results) && results[0]) {
+      handleDownloadMatch(results[0]);
+    }
+  }).catch(() => {});
+}
+
+async function syncDownloadsListeners() {
+  if (!chrome.permissions || typeof chrome.permissions.contains !== 'function') {
+    return;
+  }
+  const hasPermission = await chrome.permissions
+    .contains({ permissions: ['downloads'] })
+    .catch(() => false);
+
+  if (hasPermission && !downloadsListenersRegistered && chrome.downloads) {
+    chrome.downloads.onCreated.addListener(onDownloadCreated);
+    chrome.downloads.onChanged.addListener(onDownloadChanged);
+    downloadsListenersRegistered = true;
+  } else if (!hasPermission && downloadsListenersRegistered && chrome.downloads) {
+    chrome.downloads.onCreated.removeListener(onDownloadCreated);
+    chrome.downloads.onChanged.removeListener(onDownloadChanged);
+    downloadsListenersRegistered = false;
+  }
+}
+
+if (chrome.permissions) {
+  chrome.permissions.onAdded.addListener(() => {
+    syncDownloadsListeners();
+  });
+  chrome.permissions.onRemoved.addListener(() => {
+    syncDownloadsListeners();
+  });
+}
+
+// --- Zamanlama ve geçici duraklatma (alarms) ---
+async function ensureScheduleTickAlarm() {
+  const existing = await chrome.alarms.get(SCHEDULE_TICK_ALARM);
+  if (!existing) {
+    await chrome.alarms.create(SCHEDULE_TICK_ALARM, { periodInMinutes: 1 });
+  }
+}
+
 async function pauseForMinutes(minutes) {
   const numeric = Number(minutes);
   const safeMinutes = Number.isFinite(numeric) && numeric > 0 ? numeric : 0;
@@ -282,11 +508,18 @@ async function pauseForMinutes(minutes) {
 }
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
-  if (!alarm || alarm.name !== RESUME_ALARM_NAME) return;
-  const state = await getState();
-  cachedState = { ...state, pausedUntil: 0 };
-  await chrome.storage.local.set({ pausedUntil: 0 });
-  await updateBadge(cachedState);
+  if (!alarm) return;
+  if (alarm.name === RESUME_ALARM_NAME) {
+    const state = await getState();
+    cachedState = { ...state, pausedUntil: 0 };
+    await chrome.storage.local.set({ pausedUntil: 0 });
+    await updateBadge(cachedState);
+    return;
+  }
+  if (alarm.name === SCHEDULE_TICK_ALARM) {
+    const state = await getState();
+    await updateBadge(state);
+  }
 });
 
 // --- Klavye kısayolları ---
@@ -331,6 +564,20 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   if (changes.logEnabled) {
     next.logEnabled = Boolean(changes.logEnabled.newValue);
   }
+  if (changes.downloadsCleanEnabled) {
+    next.downloadsCleanEnabled = Boolean(changes.downloadsCleanEnabled.newValue);
+  }
+  if (changes.incognitoRedirectEnabled) {
+    next.incognitoRedirectEnabled = Boolean(
+      changes.incognitoRedirectEnabled.newValue
+    );
+  }
+  if (changes.schedule) {
+    next.schedule = normalizeSchedule(changes.schedule.newValue);
+  }
+  if (changes.pin) {
+    next.pin = normalizePin(changes.pin.newValue);
+  }
   cachedState = next;
   updateBadge(next);
 });
@@ -351,6 +598,8 @@ chrome.runtime.onInstalled.addListener(async () => {
 
   cachedState = initial;
   await chrome.storage.local.set(initial);
+  await ensureScheduleTickAlarm();
+  await syncDownloadsListeners();
   await updateBadge(initial);
 });
 
@@ -364,6 +613,8 @@ chrome.runtime.onStartup.addListener(async () => {
   } else if (state.pausedUntil > Date.now()) {
     await chrome.alarms.create(RESUME_ALARM_NAME, { when: state.pausedUntil });
   }
+  await ensureScheduleTickAlarm();
+  await syncDownloadsListeners();
   await updateBadge(cachedState);
 });
 
@@ -480,15 +731,129 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  if (message.type === 'GET_DOWNLOADS_PERMISSION') {
+    chrome.permissions
+      .contains({ permissions: ['downloads'] })
+      .then((granted) => sendResponse({ ok: true, granted: Boolean(granted) }))
+      .catch(() => sendResponse({ ok: true, granted: false }));
+    return true;
+  }
+
+  if (message.type === 'GET_INCOGNITO_ACCESS') {
+    chrome.extension
+      .isAllowedIncognitoAccess()
+      .then((allowed) => sendResponse({ ok: true, allowed: Boolean(allowed) }))
+      .catch(() => sendResponse({ ok: true, allowed: false }));
+    return true;
+  }
+
+  if (message.type === 'PIN_STATUS') {
+    Promise.all([
+      getState(),
+      chrome.storage.session.get({ [SESSION_UNLOCK_KEY]: false })
+    ])
+      .then(([state, sessionData]) => {
+        const enabled = Boolean(state.pin && state.pin.enabled);
+        const unlocked = !enabled || Boolean(sessionData[SESSION_UNLOCK_KEY]);
+        sendResponse({ ok: true, enabled, unlocked });
+      })
+      .catch((err) =>
+        sendResponse({ ok: false, error: err?.message || 'PIN durumu okunamadı' })
+      );
+    return true;
+  }
+
+  if (message.type === 'PIN_UNLOCK') {
+    getState()
+      .then(async (state) => {
+        if (!state.pin || !state.pin.enabled) {
+          await chrome.storage.session.set({ [SESSION_UNLOCK_KEY]: true });
+          return { ok: true, valid: true };
+        }
+        const valid = await verifyPin(String(message.pin || ''), state.pin);
+        if (valid) {
+          await chrome.storage.session.set({ [SESSION_UNLOCK_KEY]: true });
+        }
+        return { ok: true, valid };
+      })
+      .then((result) => sendResponse(result))
+      .catch((err) =>
+        sendResponse({ ok: false, error: err?.message || 'PIN doğrulanamadı' })
+      );
+    return true;
+  }
+
+  if (message.type === 'PIN_LOCK') {
+    chrome.storage.session
+      .remove(SESSION_UNLOCK_KEY)
+      .then(() => sendResponse({ ok: true }))
+      .catch((err) =>
+        sendResponse({ ok: false, error: err?.message || 'Kilitleme hatası' })
+      );
+    return true;
+  }
+
+  if (message.type === 'PIN_SET') {
+    getState()
+      .then(async (state) => {
+        if (state.pin && state.pin.enabled) {
+          const validCurrent = await verifyPin(
+            String(message.currentPin || ''),
+            state.pin
+          );
+          if (!validCurrent) {
+            return { ok: false, error: 'Mevcut PIN hatalı.' };
+          }
+        }
+        const nextPin = await createPinRecord(String(message.pin || ''));
+        cachedState = { ...state, pin: nextPin };
+        await chrome.storage.local.set({ pin: nextPin });
+        await chrome.storage.session.set({ [SESSION_UNLOCK_KEY]: true });
+        return { ok: true };
+      })
+      .then((result) => sendResponse(result))
+      .catch((err) =>
+        sendResponse({ ok: false, error: err?.message || 'PIN kaydedilemedi.' })
+      );
+    return true;
+  }
+
+  if (message.type === 'PIN_DISABLE') {
+    getState()
+      .then(async (state) => {
+        if (state.pin && state.pin.enabled) {
+          const validCurrent = await verifyPin(
+            String(message.currentPin || ''),
+            state.pin
+          );
+          if (!validCurrent) {
+            return { ok: false, error: 'Mevcut PIN hatalı.' };
+          }
+        }
+        const emptyPin = { ...DEFAULT_STATE.pin };
+        cachedState = { ...state, pin: emptyPin };
+        await chrome.storage.local.set({ pin: emptyPin });
+        await chrome.storage.session.remove(SESSION_UNLOCK_KEY);
+        return { ok: true };
+      })
+      .then((result) => sendResponse(result))
+      .catch((err) =>
+        sendResponse({ ok: false, error: err?.message || 'PIN kaldırılamadı.' })
+      );
+    return true;
+  }
+
   return false;
 });
 
-// Service worker uyandığında rozeti senkron tut.
+// Service worker uyandığında rozeti, alarmı ve indirme dinleyicilerini senkron tut.
 getState().then(async (state) => {
   if (state.pausedUntil && state.pausedUntil <= Date.now()) {
     cachedState = { ...state, pausedUntil: 0 };
     await chrome.storage.local.set({ pausedUntil: 0 });
     await chrome.alarms.clear(RESUME_ALARM_NAME);
   }
+  await ensureScheduleTickAlarm();
+  await syncDownloadsListeners();
   await updateBadge(cachedState);
 });

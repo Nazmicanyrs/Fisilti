@@ -2,6 +2,7 @@
 
 ![Manifest V3](https://img.shields.io/badge/Manifest-V3-fb542b?style=flat-square)
 ![Browser](https://img.shields.io/badge/Brave%20%7C%20Chrome-uyumlu-1a1d24?style=flat-square)
+![Version](https://img.shields.io/badge/Version-2.0.0-22c55e?style=flat-square)
 ![License](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-3b82f6?style=flat-square)
 
 **Fisilti**, seçtiğin sitelerin, profillerin ve belirli URL sorgularının **Brave** ve **Google Chrome** tarayıcı geçmişinde görünmesini gerçek zamanlı olarak engelleyen hafif bir tarayıcı eklentisidir. Çerezlerine ve oturumlarına dokunmaz — hesapların açık kalır, yalnızca seçtiğin izler sessizce geçmişten kaldırılır.
@@ -10,7 +11,7 @@
 
 ---
 
-## Özellikler (v1.5.0)
+## Özellikler (v2.0.0)
 
 - **Gerçek zamanlı temizleme:** `history.onVisited` ile yeni ziyaretleri anında siler; YouTube, X ve Instagram gibi SPA sitelerde sayfa içi geçişleri de yakalar.
 - **Hassas kural eşleşmesi:**
@@ -19,11 +20,14 @@
   - **Sorgu parametreli URL:** `youtube.com/watch?v=...` → yalnızca ilgili parametreye sahip adresler
 - **Geniş hızlı ekle listesi:** 6 kategoride (`Sosyal`, `Video & Müzik`, `Forum & Sözlük`, `Mesaj & Mail`, `Yapay Zeka`, `Alışveriş`) **31 popüler site** ve **12 otomatik alias grubu** (`x.com` ↔ `twitter.com`/`t.co`, `youtube.com` ↔ `youtu.be`, `instagram.com` ↔ `instagr.am`, ...).
 - **Silinenleri Gör (RAM tabanlı, opsiyonel):** Varsayılan kapalıdır. Açıldığında yalnızca `chrome.storage.session` (bellek) içinde maskeli olarak (`x.com/••••••`) tutulur, satır bazlı göz ikonuyla açılıp gizlenebilir ve tarayıcı kapanınca otomatik silinir.
+- **İndirme geçmişi temizliği (`downloads` — opsiyonel izin):** Diskteki dosyayı silmeden, eşleşen indirmelerin yalnızca liste kaydını temizler.
+- **Popup PIN kilidi:** Tuzlu `PBKDF2-SHA256` (100.000 iterasyon) doğrulamasıyla 4–6 haneli PIN koruması; kilit açma durumu yalnızca `chrome.storage.session` içinde tutulur.
+- **Zamanlanmış kurallar (`Aktif Saatler`):** Başlangıç/bitiş saati ve gün seçimiyle çalışır; gece yarısını aşan aralıkları (`22:00–07:00`) destekler.
+- **Otomatik Gizli Pencere yönlendirmesi:** Eşleşen siteler normal sekmeden kapatılıp açık gizli pencereye (veya yeni gizli pencereye) yönlendirilir.
 - **Geçici duraklatma & klavye kısayolları:**
   - `Alt+Shift+S` — Korumayı 15 dk duraklat / devam ettir
   - `Alt+Shift+X` — Eşleşen mevcut geçmişi hemen temizle
-- **Kural bazlı sayaçlar** ve **JSON içe / dışa aktarma**.
-- **Gece / Gündüz modu** (tercihin tarayıcında kalıcı olarak saklanır).
+- **Kural bazlı sayaçlar**, **JSON içe / dışa aktarma** ve **Gece / Gündüz modu**.
 
 ---
 
@@ -34,14 +38,15 @@
 3. Sağ üstteki **Geliştirici modu**nu aç.
 4. **Paketlenmemiş öğe yükle** butonuna tıklayıp proje klasörünü seç.
 5. **Fisilti**'yi araç çubuğuna sabitle ve istediğin siteleri ekle.
+6. *(İsteğe bağlı)* Otomatik gizli pencere yönlendirmesi için `Uzantılar → Fisilti → Ayrıntılar → Gizli modda izin ver` ayarını aç.
 
 ---
 
 ## Gizlilik
 
 - **Sıfır veri toplama:** Hiçbir veri dış sunucuya gönderilmez.
-- **Yerel depolama:** Kurallar ve tema tercihi yalnızca `chrome.storage.local` içinde tutulur.
-- **Geçici günlük:** Opsiyonel "Silinenleri Gör" günlüğü diske yazılmaz; yalnızca bellek (`chrome.storage.session`) üzerinde durur ve tarayıcı kapandığında sıfırlanır.
+- **Yerel depolama:** Kurallar, zamanlama, tema tercihi ve tuzlu PIN özeti yalnızca `chrome.storage.local` içinde tutulur.
+- **Geçici bellek:** Opsiyonel "Silinenleri Gör" günlüğü ve PIN kilit açma durumu diske yazılmaz; yalnızca bellek (`chrome.storage.session`) üzerinde durur ve tarayıcı kapandığında sıfırlanır.
 
 ---
 

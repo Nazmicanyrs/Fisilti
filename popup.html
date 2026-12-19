@@ -7,7 +7,29 @@
   <link rel="stylesheet" href="popup.css">
 </head>
 <body>
-  <div class="app">
+  <div class="pin-lock-screen" id="pinLockScreen" hidden>
+    <div class="pin-lock-card">
+      <div class="pin-lock-icon" id="pinLockIcon" aria-hidden="true"></div>
+      <h2 class="pin-lock-title">Fisilti Kilitli</h2>
+      <p class="pin-lock-subtitle">Devam etmek için PIN kodunu gir.</p>
+      <form id="pinUnlockForm" class="pin-unlock-form" autocomplete="off">
+        <input
+          type="password"
+          id="pinUnlockInput"
+          class="pin-input"
+          inputmode="numeric"
+          pattern="[0-9]{4,6}"
+          maxlength="6"
+          placeholder="4–6 haneli PIN"
+          aria-label="PIN kodu"
+        >
+        <button type="submit" class="btn btn-primary btn-full">Kilidi Aç</button>
+      </form>
+      <p class="feedback pin-lock-feedback" id="pinUnlockFeedback" role="alert"></p>
+    </div>
+  </div>
+
+  <div class="app" id="appRoot">
     <header class="header">
       <div class="brand">
         <span class="brand-dot" id="statusDot"></span>
@@ -17,6 +39,14 @@
         </div>
       </div>
       <div class="header-controls">
+        <button
+          type="button"
+          class="icon-btn"
+          id="lockNowBtn"
+          title="Şimdi kilitle"
+          aria-label="Şimdi kilitle"
+          hidden
+        ></button>
         <button
           type="button"
           class="icon-btn"
@@ -146,7 +176,7 @@
     </section>
 
     <!-- Tab 3: Ayarlar -->
-    <section class="tab-panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
+    <section class="tab-panel settings-panel" id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
       <div class="card">
         <div class="card-header-line">
           <span class="card-title">Geçici Duraklat</span>
@@ -158,6 +188,133 @@
           <button type="button" class="btn btn-secondary btn-sm btn-grow" id="pause60Btn">1 saat</button>
           <button type="button" class="btn btn-primary btn-sm btn-grow" id="resumeBtn" hidden>Devam Et</button>
         </div>
+      </div>
+
+      <div class="card">
+        <div class="card-row">
+          <div>
+            <div class="card-title">İndirme Geçmişi</div>
+            <p class="card-note">Dosyalar silinmez; yalnızca indirme kaydı temizlenir.</p>
+          </div>
+          <label class="switch switch-sm" title="İndirme geçmişini temizle">
+            <input type="checkbox" id="downloadsToggle" aria-label="İndirme geçmişi temizliğini aç veya kapat">
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-row">
+          <div>
+            <div class="card-title">Otomatik Gizli Pencere</div>
+            <p class="card-note">Eşleşen siteleri otomatik olarak gizli pencerede açar.</p>
+          </div>
+          <label class="switch switch-sm" title="Otomatik gizli pencereye yönlendir">
+            <input type="checkbox" id="incognitoToggle" aria-label="Otomatik gizli pencere yönlendirmesini aç veya kapat">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <p class="inline-warning" id="incognitoWarning" hidden>
+          Gizli mod izni kapalı. <strong>Uzantılar → Fisilti → Ayrıntılar → Gizli modda izin ver</strong> ayarını aç.
+        </p>
+      </div>
+
+      <div class="card">
+        <div class="card-row">
+          <div class="card-title-row">
+            <span class="card-title">Aktif Saatler (Zamanlama)</span>
+            <span class="status-pill off" id="scheduleStatePill">Kapalı</span>
+          </div>
+          <label class="switch switch-sm" title="Zamanlamayı aç/kapat">
+            <input type="checkbox" id="scheduleToggle" aria-label="Aktif saat zamanlamasını aç veya kapat">
+            <span class="slider"></span>
+          </label>
+        </div>
+        <div class="schedule-controls" id="scheduleControls">
+          <div class="time-row">
+            <label class="time-field">
+              <span>Başlangıç</span>
+              <input type="time" id="scheduleStartInput" value="09:00">
+            </label>
+            <label class="time-field">
+              <span>Bitiş</span>
+              <input type="time" id="scheduleEndInput" value="18:00">
+            </label>
+          </div>
+          <div class="day-pills" id="scheduleDayPills" role="group" aria-label="Aktif günler">
+            <button type="button" class="day-pill" data-day="1">Pzt</button>
+            <button type="button" class="day-pill" data-day="2">Sal</button>
+            <button type="button" class="day-pill" data-day="3">Çar</button>
+            <button type="button" class="day-pill" data-day="4">Per</button>
+            <button type="button" class="day-pill" data-day="5">Cum</button>
+            <button type="button" class="day-pill" data-day="6">Cmt</button>
+            <button type="button" class="day-pill" data-day="0">Paz</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header-line">
+          <span class="card-title">Popup PIN Kilidi</span>
+          <span class="status-pill off" id="pinStatePill">Kapalı</span>
+        </div>
+        <div id="pinSetupBox" class="pin-box">
+          <p class="card-note">Popup'ı açarken 4–6 haneli PIN sorar (yerel UI kilidi).</p>
+          <form id="pinSetupForm" class="input-row" autocomplete="off">
+            <input
+              type="password"
+              id="pinNewInput"
+              class="pin-input"
+              inputmode="numeric"
+              pattern="[0-9]{4,6}"
+              maxlength="6"
+              placeholder="4–6 haneli PIN"
+              aria-label="Yeni PIN kodu"
+            >
+            <button type="submit" class="btn btn-primary btn-sm">PIN Belirle</button>
+          </form>
+        </div>
+        <div id="pinManageBox" class="pin-box" hidden>
+          <div class="btn-group">
+            <button type="button" class="btn btn-secondary btn-sm btn-grow" id="pinLockCardBtn">Şimdi Kilitle</button>
+            <button type="button" class="btn btn-secondary btn-sm btn-grow" id="pinToggleChangeBtn">PIN Değiştir</button>
+            <button type="button" class="btn btn-danger-ghost btn-sm" id="pinToggleDisableBtn">Kaldır</button>
+          </div>
+          <form id="pinChangeForm" class="pin-subform" autocomplete="off" hidden>
+            <input
+              type="password"
+              id="pinChangeCurrentInput"
+              class="pin-input"
+              inputmode="numeric"
+              maxlength="6"
+              placeholder="Mevcut PIN"
+              aria-label="Mevcut PIN"
+            >
+            <input
+              type="password"
+              id="pinChangeNewInput"
+              class="pin-input"
+              inputmode="numeric"
+              maxlength="6"
+              placeholder="Yeni PIN (4–6 hane)"
+              aria-label="Yeni PIN"
+            >
+            <button type="submit" class="btn btn-primary btn-sm">Güncelle</button>
+          </form>
+          <form id="pinDisableForm" class="pin-subform" autocomplete="off" hidden>
+            <input
+              type="password"
+              id="pinDisableCurrentInput"
+              class="pin-input"
+              inputmode="numeric"
+              maxlength="6"
+              placeholder="Mevcut PIN"
+              aria-label="PIN'i kaldırmak için mevcut PIN"
+            >
+            <button type="submit" class="btn btn-danger-ghost btn-sm">PIN'i Kaldır</button>
+          </form>
+        </div>
+        <p class="feedback" id="pinCardFeedback" role="status" aria-live="polite"></p>
       </div>
 
       <div class="card">

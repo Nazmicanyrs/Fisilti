@@ -4,7 +4,21 @@ export const DEFAULT_STATE = {
   cleanedCount: 0,
   ruleCounts: {},
   pausedUntil: 0,
-  logEnabled: false
+  logEnabled: false,
+  downloadsCleanEnabled: false,
+  incognitoRedirectEnabled: false,
+  schedule: {
+    enabled: false,
+    start: '09:00',
+    end: '18:00',
+    days: [1, 2, 3, 4, 5]
+  },
+  pin: {
+    enabled: false,
+    hash: '',
+    salt: '',
+    iterations: 100000
+  }
 };
 
 export const PRESETS = [
@@ -102,6 +116,7 @@ export const ALIAS_GROUPS = {
 };
 
 export const SESSION_LOG_KEY = 'deletedLog';
+export const SESSION_UNLOCK_KEY = 'pinUnlocked';
 export const MAX_LOG_ENTRIES = 150;
 
 const BLOCKED_PROTOCOLS = new Set([
@@ -336,13 +351,163 @@ export function maskUrl(urlString) {
   }
 }
 
+function parseTimeToMinutes(hhmm) {
+  if (typeof hhmm !== 'string') return null;
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(hhmm.trim());
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
 /**
- * Korumanın şu anda aktif olup olmadığını döner (açık ve duraklatılmamış).
+ * Verilen zamanın aktif zamanlama penceresi içinde olup olmadığını döner.
+ * Gece yarısını aşan aralıkları (örn. 22:00 - 07:00) ve hafta günlerini (0=Pazar..6=Cumartesi) destekler.
+ */
+export function isWithinSchedule(schedule, now = Date.now()) {
+  if (!schedule || !schedule.enabled) return true;
+
+  const startMin = parseTimeToMinutes(schedule.start);
+  const endMin = parseTimeToMinutes(schedule.end);
+  if (startMin === null || endMin === null) return true;
+
+  const days = Array.isArray(schedule.days) ? schedule.days : [];
+  if (days.length === 0) return false;
+
+  const d = new Date(now);
+  const currentMin = d.getHours() * 60 + d.getMinutes();
+  const day = d.getDay();
+
+  if (startMin === endMin) {
+    return days.includes(day);
+  }
+
+  if (startMin < endMin) {
+    return days.includes(day) && currentMin >= startMin && currentMin < endMin;
+  }
+
+  // Gece yarısını aşan aralık (örn. 22:00 -> 07:00)
+  if (currentMin >= startMin) {
+    return days.includes(day);
+  }
+  if (currentMin < endMin) {
+    const prevDay = (day + 6) % 7;
+    return days.includes(prevDay);
+  }
+  return false;
+}
+
+/**
+ * Korumanın şu anda aktif olup olmadığını döner (açık, duraklatılmamış ve zamanlama içinde).
  */
 export function isActiveProtection(state, now = Date.now()) {
-  if (!state || !state.enabled) return false;
-  if (state.pausedUntil && now < state.pausedUntil) return false;
-  return true;
+  return Boolean(
+    state &&
+    state.enabled &&
+    (!state.pausedUntil || now >= state.pausedUntil) &&
+    isWithinSchedule(state.schedule, now)
+  );
+}
+
+/**
+ * Korumanın açık ve duraklatılmamış ancak aktif saatlerin dışında olup olmadığını döner.
+ */
+export function isOutsideSchedule(state, now = Date.now()) {
+  return Boolean(
+    state &&
+    state.enabled &&
+    (!state.pausedUntil || now >= state.pausedUntil) &&
+    !isWithinSchedule(state.schedule, now)
+  );
+}
+
+function bytesToBase64(bytes) {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(base64) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+async function derivePinHashBytes(pinCode, saltBytes, iterations) {
+  const encoder = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(pinCode),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const derived = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: saltBytes,
+      iterations,
+      hash: 'SHA-256'
+    },
+    keyMaterial,
+    256
+  );
+  return new Uint8Array(derived);
+}
+
+function constantTimeEqual(a, b) {
+  if (!(a instanceof Uint8Array) || !(b instanceof Uint8Array)) return false;
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+/**
+ * 4-6 haneli PIN kodu için PBKDF2-SHA256 hash ve tuzlu kayıt üretir.
+ */
+export async function createPinRecord(pinCode) {
+  if (typeof pinCode !== 'string' || !/^\d{4,6}$/.test(pinCode)) {
+    throw new Error('PIN 4 ila 6 haneli rakamlardan oluşmalıdır.');
+  }
+  const iterations = 100000;
+  const saltBytes = new Uint8Array(16);
+  crypto.getRandomValues(saltBytes);
+  const hashBytes = await derivePinHashBytes(pinCode, saltBytes, iterations);
+
+  return {
+    enabled: true,
+    hash: bytesToBase64(hashBytes),
+    salt: bytesToBase64(saltBytes),
+    iterations
+  };
+}
+
+/**
+ * Verilen PIN kodunu saklı PBKDF2 kaydıyla sabit zamanlı doğrular.
+ */
+export async function verifyPin(pinCode, pinRecord) {
+  if (typeof pinCode !== 'string' || !/^\d{4,6}$/.test(pinCode)) return false;
+  if (!pinRecord || !pinRecord.enabled || !pinRecord.hash || !pinRecord.salt) {
+    return false;
+  }
+  try {
+    const saltBytes = base64ToBytes(pinRecord.salt);
+    const expectedBytes = base64ToBytes(pinRecord.hash);
+    const iterations =
+      Number.isInteger(pinRecord.iterations) && pinRecord.iterations > 0
+        ? pinRecord.iterations
+        : 100000;
+    const actualBytes = await derivePinHashBytes(pinCode, saltBytes, iterations);
+    return constantTimeEqual(actualBytes, expectedBytes);
+  } catch {
+    return false;
+  }
 }
 
 export function formatActiveTabHost(urlString) {

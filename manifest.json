@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Fisilti",
-  "version": "1.5.0",
+  "version": "2.0.0",
   "description": "Seçtiğiniz sitelerin ve profillerin tarayıcı geçmişinde görünmesini anında engeller.",
   "permissions": [
     "history",
@@ -9,6 +9,9 @@
     "tabs",
     "webNavigation",
     "alarms"
+  ],
+  "optional_permissions": [
+    "downloads"
   ],
   "commands": {
     "toggle-pause": {

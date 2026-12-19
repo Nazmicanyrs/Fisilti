@@ -6,11 +6,23 @@ import {
   formatActiveTabHost,
   normalizeRule,
   parseRule,
-  expandWithAliases
+  expandWithAliases,
+  isWithinSchedule,
+  isOutsideSchedule,
+  isActiveProtection
 } from './utils.js';
+
+// Lock screen & root
+const pinLockScreen = document.getElementById('pinLockScreen');
+const pinLockIcon = document.getElementById('pinLockIcon');
+const pinUnlockForm = document.getElementById('pinUnlockForm');
+const pinUnlockInput = document.getElementById('pinUnlockInput');
+const pinUnlockFeedback = document.getElementById('pinUnlockFeedback');
+const appRoot = document.getElementById('appRoot');
 
 // Header & status
 const enabledToggle = document.getElementById('enabledToggle');
+const lockNowBtn = document.getElementById('lockNowBtn');
 const themeToggleBtn = document.getElementById('themeToggleBtn');
 const statusDot = document.getElementById('statusDot');
 const statusText = document.getElementById('statusText');
@@ -54,6 +66,29 @@ const pauseStatePill = document.getElementById('pauseStatePill');
 const pause15Btn = document.getElementById('pause15Btn');
 const pause60Btn = document.getElementById('pause60Btn');
 const resumeBtn = document.getElementById('resumeBtn');
+const downloadsToggle = document.getElementById('downloadsToggle');
+const incognitoToggle = document.getElementById('incognitoToggle');
+const incognitoWarning = document.getElementById('incognitoWarning');
+const scheduleToggle = document.getElementById('scheduleToggle');
+const scheduleStatePill = document.getElementById('scheduleStatePill');
+const scheduleControls = document.getElementById('scheduleControls');
+const scheduleStartInput = document.getElementById('scheduleStartInput');
+const scheduleEndInput = document.getElementById('scheduleEndInput');
+const scheduleDayPills = Array.from(document.querySelectorAll('#scheduleDayPills .day-pill'));
+const pinStatePill = document.getElementById('pinStatePill');
+const pinSetupBox = document.getElementById('pinSetupBox');
+const pinSetupForm = document.getElementById('pinSetupForm');
+const pinNewInput = document.getElementById('pinNewInput');
+const pinManageBox = document.getElementById('pinManageBox');
+const pinLockCardBtn = document.getElementById('pinLockCardBtn');
+const pinToggleChangeBtn = document.getElementById('pinToggleChangeBtn');
+const pinToggleDisableBtn = document.getElementById('pinToggleDisableBtn');
+const pinChangeForm = document.getElementById('pinChangeForm');
+const pinChangeCurrentInput = document.getElementById('pinChangeCurrentInput');
+const pinChangeNewInput = document.getElementById('pinChangeNewInput');
+const pinDisableForm = document.getElementById('pinDisableForm');
+const pinDisableCurrentInput = document.getElementById('pinDisableCurrentInput');
+const pinCardFeedback = document.getElementById('pinCardFeedback');
 const exportBtn = document.getElementById('exportBtn');
 const importBtn = document.getElementById('importBtn');
 const importFileInput = document.getElementById('importFileInput');
@@ -61,11 +96,22 @@ const themeDarkBtn = document.getElementById('themeDarkBtn');
 const themeLightBtn = document.getElementById('themeLightBtn');
 const settingsFeedback = document.getElementById('settingsFeedback');
 
+const DEFAULT_SCHEDULE = {
+  enabled: false,
+  start: '09:00',
+  end: '18:00',
+  days: [1, 2, 3, 4, 5]
+};
+
 let state = {
   ...DEFAULT_STATE,
   rules: [],
-  ruleCounts: {}
+  ruleCounts: {},
+  schedule: { ...DEFAULT_SCHEDULE }
 };
+let pinStatus = { enabled: false, unlocked: true };
+let incognitoAllowed = true;
+let downloadsPermissionGranted = false;
 let currentTheme = 'dark';
 let activeTabHost = null;
 let currentTab = 'rules';
@@ -75,6 +121,22 @@ let logEntries = [];
 const revealedLogKeys = new Set();
 const feedbackTimers = new Map();
 
+function normalizeSchedule(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  return {
+    enabled: Boolean(src.enabled),
+    start: typeof src.start === 'string' && /^\d{2}:\d{2}$/.test(src.start)
+      ? src.start
+      : DEFAULT_SCHEDULE.start,
+    end: typeof src.end === 'string' && /^\d{2}:\d{2}$/.test(src.end)
+      ? src.end
+      : DEFAULT_SCHEDULE.end,
+    days: Array.isArray(src.days)
+      ? src.days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+      : [...DEFAULT_SCHEDULE.days]
+  };
+}
+
 function normalizeState(raw) {
   return {
     enabled: Boolean(raw.enabled),
@@ -82,7 +144,10 @@ function normalizeState(raw) {
     cleanedCount: Number.isFinite(raw.cleanedCount) ? raw.cleanedCount : 0,
     ruleCounts: raw.ruleCounts && typeof raw.ruleCounts === 'object' ? raw.ruleCounts : {},
     pausedUntil: Number.isFinite(raw.pausedUntil) ? raw.pausedUntil : 0,
-    logEnabled: Boolean(raw.logEnabled)
+    logEnabled: Boolean(raw.logEnabled),
+    downloadsCleanEnabled: Boolean(raw.downloadsCleanEnabled),
+    incognitoRedirectEnabled: Boolean(raw.incognitoRedirectEnabled),
+    schedule: normalizeSchedule(raw.schedule)
   };
 }
 
@@ -160,6 +225,34 @@ function createEyeIcon(revealed) {
   return svg;
 }
 
+function createLockIcon(size = 15) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+
+  const rect = document.createElementNS(ns, 'rect');
+  rect.setAttribute('x', '3');
+  rect.setAttribute('y', '11');
+  rect.setAttribute('width', '18');
+  rect.setAttribute('height', '11');
+  rect.setAttribute('rx', '2');
+  rect.setAttribute('ry', '2');
+  svg.appendChild(rect);
+
+  const shackle = document.createElementNS(ns, 'path');
+  shackle.setAttribute('d', 'M7 11V7a5 5 0 0 1 10 0v4');
+  svg.appendChild(shackle);
+
+  return svg;
+}
+
 function createThemeIcon(theme) {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
@@ -230,6 +323,35 @@ async function loadState() {
   applyTheme(stored.theme);
 }
 
+async function refreshPinStatus() {
+  try {
+    const response = await chrome.runtime.sendMessage({ type: 'PIN_STATUS' });
+    if (response?.ok) {
+      pinStatus = {
+        enabled: Boolean(response.enabled),
+        unlocked: Boolean(response.unlocked)
+      };
+    }
+  } catch {
+    pinStatus = { enabled: false, unlocked: true };
+  }
+  renderPinLockState();
+}
+
+async function refreshPermissionsStatus() {
+  try {
+    const [dlResp, incResp] = await Promise.all([
+      chrome.runtime.sendMessage({ type: 'GET_DOWNLOADS_PERMISSION' }),
+      chrome.runtime.sendMessage({ type: 'GET_INCOGNITO_ACCESS' })
+    ]);
+    downloadsPermissionGranted = Boolean(dlResp?.granted);
+    incognitoAllowed = Boolean(incResp?.allowed);
+  } catch {
+    // keep previous values
+  }
+  renderSettingsFeatures();
+}
+
 async function loadActiveTab() {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -267,17 +389,73 @@ function switchTab(tabName) {
   }
   if (tabName === 'log') {
     fetchLog();
+  } else if (tabName === 'settings') {
+    refreshPermissionsStatus();
+  }
+}
+
+function renderPinLockState() {
+  const locked = pinStatus.enabled && !pinStatus.unlocked;
+  pinLockScreen.hidden = !locked;
+  appRoot.hidden = locked;
+  lockNowBtn.hidden = !pinStatus.enabled;
+
+  pinStatePill.textContent = pinStatus.enabled ? 'Aktif' : 'Kapalı';
+  pinStatePill.className = pinStatus.enabled ? 'status-pill' : 'status-pill off';
+  pinSetupBox.hidden = pinStatus.enabled;
+  pinManageBox.hidden = !pinStatus.enabled;
+
+  if (locked) {
+    pinUnlockInput.focus();
+  }
+}
+
+function renderSettingsFeatures() {
+  // Downloads toggle reflects both preference and granted permission
+  downloadsToggle.checked = Boolean(
+    state.downloadsCleanEnabled && downloadsPermissionGranted
+  );
+
+  // Incognito toggle + warning
+  incognitoToggle.checked = Boolean(state.incognitoRedirectEnabled);
+  incognitoWarning.hidden = !(state.incognitoRedirectEnabled && !incognitoAllowed);
+
+  // Schedule controls
+  const sched = state.schedule;
+  scheduleToggle.checked = sched.enabled;
+  scheduleControls.classList.toggle('disabled', !sched.enabled);
+  scheduleStartInput.value = sched.start;
+  scheduleEndInput.value = sched.end;
+
+  for (const pill of scheduleDayPills) {
+    const day = Number(pill.dataset.day);
+    pill.classList.toggle('active', sched.days.includes(day));
+  }
+
+  if (!sched.enabled) {
+    scheduleStatePill.textContent = 'Kapalı';
+    scheduleStatePill.className = 'status-pill off';
+  } else if (isWithinSchedule(sched)) {
+    scheduleStatePill.textContent = 'Şu an aktif';
+    scheduleStatePill.className = 'status-pill';
+  } else {
+    scheduleStatePill.textContent = 'Şu an zaman dışı';
+    scheduleStatePill.className = 'status-pill schedule';
   }
 }
 
 function renderStatus() {
   enabledToggle.checked = state.enabled;
   const paused = isPaused();
+  const outsideSchedule = isOutsideSchedule(state);
+  const active = isActiveProtection(state);
   const remainingMin = formatRemainingMinutes(getPauseRemainingMs());
 
   statusDot.classList.toggle('off', !state.enabled);
   statusDot.classList.toggle('paused', paused);
+  statusDot.classList.toggle('schedule', outsideSchedule);
   statusText.classList.toggle('paused', paused);
+  statusText.classList.toggle('schedule', outsideSchedule);
 
   if (!state.enabled) {
     statusText.textContent = 'Koruma kapalı';
@@ -293,7 +471,14 @@ function renderStatus() {
     resumeBtn.hidden = false;
     pause15Btn.disabled = false;
     pause60Btn.disabled = false;
-  } else {
+  } else if (outsideSchedule) {
+    statusText.textContent = 'Zaman dışı';
+    pauseStatePill.textContent = 'Zaman dışı';
+    pauseStatePill.className = 'status-pill schedule';
+    resumeBtn.hidden = true;
+    pause15Btn.disabled = false;
+    pause60Btn.disabled = false;
+  } else if (active) {
     statusText.textContent = 'Koruma aktif';
     pauseStatePill.textContent = 'Aktif';
     pauseStatePill.className = 'status-pill';
@@ -574,6 +759,8 @@ function render() {
   renderPresets();
   renderRules();
   renderLog();
+  renderSettingsFeatures();
+  renderPinLockState();
 }
 
 async function addRule(rawValue) {
@@ -705,10 +892,218 @@ async function importRulesJson(file) {
   }
 }
 
+async function updateSchedule(patch) {
+  const nextSchedule = normalizeSchedule({ ...state.schedule, ...patch });
+  state = { ...state, schedule: nextSchedule };
+  await chrome.storage.local.set({ schedule: nextSchedule });
+  renderStatus();
+  renderSettingsFeatures();
+}
+
+async function lockPopupNow() {
+  try {
+    const response = await chrome.runtime.sendMessage({ type: 'PIN_LOCK' });
+    if (response?.ok) {
+      pinStatus.unlocked = false;
+      pinUnlockInput.value = '';
+      pinUnlockFeedback.textContent = '';
+      pinChangeForm.hidden = true;
+      pinDisableForm.hidden = true;
+      renderPinLockState();
+    }
+  } catch {
+    setFeedback(pinCardFeedback, 'Kilitlenemedi.', 'error');
+  }
+}
+
 // Event Listeners
 for (const btn of tabButtons) {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 }
+
+lockNowBtn.addEventListener('click', lockPopupNow);
+pinLockCardBtn.addEventListener('click', lockPopupNow);
+
+pinUnlockForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const pin = pinUnlockInput.value.trim();
+  if (!/^\d{4,6}$/.test(pin)) {
+    setFeedback(pinUnlockFeedback, 'PIN 4–6 haneli sayı olmalı.', 'error');
+    return;
+  }
+  try {
+    const response = await chrome.runtime.sendMessage({ type: 'PIN_UNLOCK', pin });
+    if (response?.ok && response.valid) {
+      pinStatus.unlocked = true;
+      pinUnlockInput.value = '';
+      pinUnlockFeedback.textContent = '';
+      renderPinLockState();
+      await Promise.all([loadState(), loadActiveTab(), refreshPermissionsStatus()]);
+      render();
+    } else {
+      pinUnlockInput.value = '';
+      pinUnlockInput.focus();
+      setFeedback(pinUnlockFeedback, 'Hatalı PIN kodu.', 'error');
+    }
+  } catch {
+    setFeedback(pinUnlockFeedback, 'Arka plan servisine ulaşılamadı.', 'error');
+  }
+});
+
+downloadsToggle.addEventListener('change', async () => {
+  const wantEnabled = downloadsToggle.checked;
+  if (wantEnabled) {
+    let granted = downloadsPermissionGranted;
+    if (!granted) {
+      try {
+        granted = await chrome.permissions.request({ permissions: ['downloads'] });
+      } catch {
+        granted = false;
+      }
+    }
+    downloadsPermissionGranted = Boolean(granted);
+    if (!granted) {
+      downloadsToggle.checked = false;
+      state.downloadsCleanEnabled = false;
+      await chrome.storage.local.set({ downloadsCleanEnabled: false });
+      setFeedback(settingsFeedback, 'İndirmeler izni verilmedi.', 'error');
+      return;
+    }
+  }
+  state = { ...state, downloadsCleanEnabled: wantEnabled };
+  await chrome.storage.local.set({ downloadsCleanEnabled: wantEnabled });
+  setFeedback(
+    settingsFeedback,
+    wantEnabled ? 'İndirme geçmişi temizliği açıldı.' : 'İndirme geçmişi temizliği kapatıldı.',
+    'success'
+  );
+});
+
+incognitoToggle.addEventListener('change', async () => {
+  const enabled = incognitoToggle.checked;
+  state = { ...state, incognitoRedirectEnabled: enabled };
+  await chrome.storage.local.set({ incognitoRedirectEnabled: enabled });
+  await refreshPermissionsStatus();
+  if (enabled && !incognitoAllowed) {
+    setFeedback(settingsFeedback, 'Gizli mod izni gerekli.', 'error');
+  } else {
+    setFeedback(
+      settingsFeedback,
+      enabled ? 'Otomatik gizli pencere açıldı.' : 'Otomatik gizli pencere kapatıldı.',
+      'success'
+    );
+  }
+});
+
+scheduleToggle.addEventListener('change', () => {
+  updateSchedule({ enabled: scheduleToggle.checked });
+});
+
+scheduleStartInput.addEventListener('change', () => {
+  updateSchedule({ start: scheduleStartInput.value });
+});
+
+scheduleEndInput.addEventListener('change', () => {
+  updateSchedule({ end: scheduleEndInput.value });
+});
+
+for (const pill of scheduleDayPills) {
+  pill.addEventListener('click', () => {
+    const day = Number(pill.dataset.day);
+    const current = new Set(state.schedule.days);
+    if (current.has(day)) {
+      current.delete(day);
+    } else {
+      current.add(day);
+    }
+    updateSchedule({ days: Array.from(current) });
+  });
+}
+
+pinSetupForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const pin = pinNewInput.value.trim();
+  if (!/^\d{4,6}$/.test(pin)) {
+    setFeedback(pinCardFeedback, 'PIN 4–6 haneli sayı olmalı.', 'error');
+    return;
+  }
+  try {
+    const response = await chrome.runtime.sendMessage({ type: 'PIN_SET', pin });
+    if (response?.ok) {
+      pinNewInput.value = '';
+      pinStatus = { enabled: true, unlocked: true };
+      renderPinLockState();
+      setFeedback(pinCardFeedback, 'PIN kilidi etkinleştirildi.', 'success');
+    } else {
+      setFeedback(pinCardFeedback, response?.error || 'PIN ayarlanamadı.', 'error');
+    }
+  } catch {
+    setFeedback(pinCardFeedback, 'Arka plan servisine ulaşılamadı.', 'error');
+  }
+});
+
+pinToggleChangeBtn.addEventListener('click', () => {
+  const show = pinChangeForm.hidden;
+  pinChangeForm.hidden = !show;
+  pinDisableForm.hidden = true;
+  if (show) pinChangeCurrentInput.focus();
+});
+
+pinToggleDisableBtn.addEventListener('click', () => {
+  const show = pinDisableForm.hidden;
+  pinDisableForm.hidden = !show;
+  pinChangeForm.hidden = true;
+  if (show) pinDisableCurrentInput.focus();
+});
+
+pinChangeForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const currentPin = pinChangeCurrentInput.value.trim();
+  const pin = pinChangeNewInput.value.trim();
+  if (!/^\d{4,6}$/.test(pin)) {
+    setFeedback(pinCardFeedback, 'Yeni PIN 4–6 haneli sayı olmalı.', 'error');
+    return;
+  }
+  try {
+    const response = await chrome.runtime.sendMessage({
+      type: 'PIN_SET',
+      pin,
+      currentPin
+    });
+    if (response?.ok) {
+      pinChangeCurrentInput.value = '';
+      pinChangeNewInput.value = '';
+      pinChangeForm.hidden = true;
+      setFeedback(pinCardFeedback, 'PIN güncellendi.', 'success');
+    } else {
+      setFeedback(pinCardFeedback, response?.error || 'Mevcut PIN hatalı.', 'error');
+    }
+  } catch {
+    setFeedback(pinCardFeedback, 'Arka plan servisine ulaşılamadı.', 'error');
+  }
+});
+
+pinDisableForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const currentPin = pinDisableCurrentInput.value.trim();
+  try {
+    const response = await chrome.runtime.sendMessage({
+      type: 'PIN_DISABLE',
+      currentPin
+    });
+    if (response?.ok) {
+      pinDisableCurrentInput.value = '';
+      pinDisableForm.hidden = true;
+      pinStatus = { enabled: false, unlocked: true };
+      renderPinLockState();
+      setFeedback(pinCardFeedback, 'PIN kilidi kaldırıldı.', 'success');
+    } else {
+      setFeedback(pinCardFeedback, response?.error || 'Mevcut PIN hatalı.', 'error');
+    }
+  } catch {
+    setFeedback(pinCardFeedback, 'Arka plan servisine ulaşılamadı.', 'error');
+  }
+});
 
 enabledToggle.addEventListener('change', async () => {
   const enabled = enabledToggle.checked;
@@ -848,6 +1243,21 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     state.logEnabled = Boolean(changes.logEnabled.newValue);
     shouldRender = true;
   }
+  if (changes.downloadsCleanEnabled) {
+    state.downloadsCleanEnabled = Boolean(changes.downloadsCleanEnabled.newValue);
+    shouldRender = true;
+  }
+  if (changes.incognitoRedirectEnabled) {
+    state.incognitoRedirectEnabled = Boolean(changes.incognitoRedirectEnabled.newValue);
+    shouldRender = true;
+  }
+  if (changes.schedule) {
+    state.schedule = normalizeSchedule(changes.schedule.newValue);
+    shouldRender = true;
+  }
+  if (changes.pin) {
+    refreshPinStatus();
+  }
   if (changes.theme) {
     applyTheme(changes.theme.newValue);
   }
@@ -858,11 +1268,19 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 });
 
 (async () => {
+  lockNowBtn.replaceChildren(createLockIcon(14));
+  pinLockIcon.replaceChildren(createLockIcon(20));
   chrome.storage.local.get({ theme: 'dark' }).then(({ theme }) => applyTheme(theme));
-  await Promise.all([loadState(), loadActiveTab()]);
-  render();
-  // Refresh pause countdown label if popup stays open
+  await refreshPinStatus();
+  if (!(pinStatus.enabled && !pinStatus.unlocked)) {
+    await Promise.all([loadState(), loadActiveTab(), refreshPermissionsStatus()]);
+    render();
+  }
+  // Refresh pause countdown & schedule status if popup stays open
   setInterval(() => {
-    if (state.pausedUntil) renderStatus();
+    if (state.pausedUntil || state.schedule.enabled) {
+      renderStatus();
+      renderSettingsFeatures();
+    }
   }, 15000);
 })();
