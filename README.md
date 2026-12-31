@@ -56,7 +56,7 @@
 
 ## Lisans
 
-Copyright (c) 2026 Nazmicanyrs
+Copyright (c) 2026-2027 Nazmicanyrs
 
 Bu proje **[PolyForm Noncommercial License 1.0.0](LICENSE)** ile lisanslanmıştır.
 
